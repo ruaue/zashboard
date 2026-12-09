@@ -51,7 +51,7 @@
         <TextInput
           class="w-full"
           v-model="model.port"
-          placeholder="9090"
+          :placeholder="model.type === 'honk' ? '9080' : '9090'"
         />
       </div>
     </div>
