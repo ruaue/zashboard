@@ -15,6 +15,7 @@ const en = {
   backendType: 'Backend Type',
   clashApi: 'Clash API',
   singboxApi: 'sing-box API',
+  honkApi: 'Honk Native API',
   skip: 'Skip',
   // Tools page
   networkQuality: 'Network Quality',

@@ -19,6 +19,7 @@
         :options="[
           { value: 'clash', label: $t('clashApi') },
           { value: 'singbox', label: $t('singboxApi') },
+          { value: 'honk', label: $t('honkApi') },
         ]"
       />
     </div>

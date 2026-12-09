@@ -15,6 +15,7 @@ import { renderProxiesPageItems } from '@/composables/proxies'
 import { isProxyNodeSearchMode, toggleProxySearchMode } from '@/composables/proxySearch'
 import { useCtrlsBar } from '@/composables/useCtrlsBar'
 import { PROXY_SORT_TYPE, PROXY_TAB_TYPE, ROUTE_NAME, SETTINGS_MENU_KEY } from '@/constant'
+import { getConnectionRule } from '@/helper'
 import { getMinCardWidth } from '@/helper/utils'
 import { activeConnections } from '@/store/connections'
 import { isProxyFolderModeActive } from '@/store/proxyFolders'
@@ -95,7 +96,7 @@ export default defineComponent({
       updateConfigs({ mode })
       if (can('disconnectOnModeChange') && automaticDisconnection.value) {
         activeConnections.value.forEach((connection) => {
-          if (connection.rule.includes('clash_mode')) {
+          if (getConnectionRule(connection).includes('clash_mode')) {
             disconnectByIdAPI(connection.id)
           }
         })

@@ -1,16 +1,16 @@
 import type { Connection as SingboxConnectionRawMessage } from '@/gen/daemon/started_service_pb'
 
-export type BackendType = 'clash' | 'singbox'
+export type BackendType = 'clash' | 'singbox' | 'honk'
 
 export type Backend = {
-  // 后端登录类型:'clash' 走 Clash REST/WS API,'singbox' 走 sing-box API(gRPC)。
+  // 后端登录类型:'clash' 走 Clash REST/WS API,'singbox' 走 sing-box API(gRPC),'honk' 走 Honk Native API。
   // 旧记录缺省按 'clash' 迁移。
   type: BackendType
   protocol: string
   host: string
   port: string
   secondaryPath: string // 仅 clash
-  password: string // 通用:Clash secret / sing-box gRPC Bearer token
+  password: string // 通用:Clash secret / sing-box gRPC Bearer token / Honk bearer 或 username:password
   uuid: string
   label?: string
   disableUpgradeCore?: boolean // 仅 clash
@@ -146,7 +146,33 @@ export type ClashConnectionRawMessage = {
   }
 }
 
-export type ConnectionRawMessage = ClashConnectionRawMessage | SingboxConnectionRawMessage
+export type HonkConnectionRawMessage = {
+  id: string
+  flow_id: string | null
+  pname: string | null
+  process_path: string | null
+  state: string
+  src?: string
+  dst?: string
+  domain?: string | null
+  outbound: string | null
+  chain: string[]
+  chain_source: string
+  rule_id: string | null
+  rule_expression: string | null
+  rule_source: string
+  ingress: string | null
+  domain_source: string | null
+  started_at: string | null
+  observed_by: string
+  upload_bytes: string | null
+  download_bytes: string | null
+  upload_bytes_per_second: string | null
+  download_bytes_per_second: string | null
+}
+
+export type ConnectionRawMessage =
+  ClashConnectionRawMessage | SingboxConnectionRawMessage | HonkConnectionRawMessage
 
 export type Connection = ConnectionRawMessage & {
   downloadSpeed: number

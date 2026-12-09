@@ -37,7 +37,13 @@ export default [
           patterns: [
             {
               // 只挡后端方言模块;api/geoip、api/latency 是与后端无关的外部服务调用,不受限。
-              group: ['@/api/clash', '@/api/singbox', '@/api/singbox/**'],
+              group: [
+                '@/api/clash',
+                '@/api/singbox',
+                '@/api/singbox/**',
+                '@/api/honk',
+                '@/api/honk/**',
+              ],
               message: '视图层不要直接调后端 api,请走 assembly 对应域的门面。',
             },
           ],

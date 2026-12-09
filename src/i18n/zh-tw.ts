@@ -17,6 +17,7 @@ const zhTW: LANG_MESSAGE = {
   backendType: '後端類型',
   clashApi: 'Clash API',
   singboxApi: 'sing-box API',
+  honkApi: 'Honk Native API',
   skip: '跳過',
   // 工具頁
   networkQuality: '網路品質',

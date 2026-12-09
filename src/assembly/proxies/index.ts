@@ -145,8 +145,11 @@ interface ProxiesBackend {
   allProxiesLatencyTest: () => Promise<unknown>
 }
 
-const load = (): Promise<ProxiesBackend> =>
-  channel.value === Channel.Singbox ? import('./singbox') : import('./clash')
+const load = (): Promise<ProxiesBackend> => {
+  if (channel.value === Channel.Singbox) return import('./singbox')
+  if (channel.value === Channel.Honk) return import('./honk')
+  return import('./clash')
+}
 
 export const fetchProxies = async () => (await load()).fetchProxies()
 
@@ -172,17 +175,33 @@ export const proxyGroupLatencyTest = async (proxyGroupName: string) =>
 
 export const allProxiesLatencyTest = async () => (await load()).allProxiesLatencyTest()
 
-// 后端切换 / 登出时丢弃 sing-box 订阅(clash 无需处理)。
+// 后端切换 / 登出时丢弃 sing-box / honk 缓存(clash 无需处理)。
 export const resetProxies = async () => {
-  const m = await import('./singbox')
-  m.resetProxies()
+  const [singboxMod, honkMod] = await Promise.all([import('./singbox'), import('./honk')])
+  singboxMod.resetProxies()
+  honkMod.resetHonkProxies()
 }
 
-// 代理集 / smart 权重动作(Clash 专属),经 proxies 域门面暴露给 view 与 store/smart。
+export const updateProxyProviderAPI = async (name: string) => {
+  if (channel.value === Channel.Honk) {
+    return (await import('./honk')).updateHonkProxyProvider(name)
+  }
+  const { updateProxyProviderAPI: clashUpdate } = await import('@/api/clash')
+  return clashUpdate(name)
+}
+
+export const proxyProviderHealthCheckAPI = async (name: string) => {
+  if (channel.value === Channel.Honk) {
+    await (await import('./honk')).healthCheckHonkProxyProvider(name)
+    return { data: {} as Record<string, number> }
+  }
+  const { proxyProviderHealthCheckAPI: clashCheck } = await import('@/api/clash')
+  return clashCheck(name)
+}
+
+// smart 权重动作(Clash 专属),经 proxies 域门面暴露给 view 与 store/smart。
 export {
   fetchSmartGroupWeightsAPI,
   fetchSmartWeightsAPI,
   flushSmartGroupWeightsAPI,
-  proxyProviderHealthCheckAPI,
-  updateProxyProviderAPI,
 } from '@/api/clash'

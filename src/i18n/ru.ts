@@ -17,6 +17,7 @@ const ru: LANG_MESSAGE = {
   backendType: 'Тип бэкенда',
   clashApi: 'Clash API',
   singboxApi: 'sing-box API',
+  honkApi: 'Honk Native API',
   skip: 'Пропустить',
   // Tools
   networkQuality: 'Качество сети',

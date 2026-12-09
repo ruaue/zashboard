@@ -84,8 +84,19 @@ const fetchSingboxVersion = async () => {
   return { data: { version } }
 }
 
-export const fetchVersionAPI = () =>
-  channel.value === Channel.Singbox ? fetchSingboxVersion() : fetchClashVersion()
+const fetchHonkVersionNormalized = async () => {
+  const { fetchHonkVersion } = await import('@/api/honk/client')
+  const v = await fetchHonkVersion()
+  const raw = v.engine?.version || 'honk'
+  const version = /\bhonk\b/i.test(raw) ? raw : `honk ${raw}`
+  return { data: { version } }
+}
+
+export const fetchVersionAPI = () => {
+  if (channel.value === Channel.Singbox) return fetchSingboxVersion()
+  if (channel.value === Channel.Honk) return fetchHonkVersionNormalized()
+  return fetchClashVersion()
+}
 
 const fetchSingboxStartedAt = async (): Promise<number> => {
   const { getSingboxClient } = await import('@/api/singbox/client')
@@ -98,6 +109,20 @@ const fetchSingboxStartedAt = async (): Promise<number> => {
     return 0
   }
 }
+
+const fetchHonkStartedAt = async (): Promise<number> => {
+  const { fetchHonkRuntime } = await import('@/api/honk/client')
+  try {
+    const runtime = await fetchHonkRuntime()
+    const parsed = runtime.lifecycle?.started_at ? Date.parse(runtime.lifecycle.started_at) : NaN
+    return Number.isFinite(parsed) ? parsed : 0
+  } catch {
+    return 0
+  }
+}
+
+const fetchStartedAt = (): Promise<number> =>
+  channel.value === Channel.Honk ? fetchHonkStartedAt() : fetchSingboxStartedAt()
 
 const probeBackend = async (backend: Backend) => {
   const startAt = Date.now()
@@ -128,7 +153,7 @@ const probeBackend = async (backend: Backend) => {
     latency: Date.now() - startAt,
     message: '',
   }
-  startedAt.value = can('startedAt') ? await fetchSingboxStartedAt() : 0
+  startedAt.value = can('startedAt') ? await fetchStartedAt() : 0
 
   if (!can('coreUpdateCheck') || !checkUpgradeCore.value || backend.disableUpgradeCore) return
 

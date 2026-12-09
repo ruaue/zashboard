@@ -9,6 +9,7 @@ import type { LogWithSeq } from '@/types'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { createLogsAccumulator } from './accumulator'
 import * as clash from './clash'
+import * as honk from './honk'
 import * as singbox from './singbox'
 
 export const logs = shallowRef<LogWithSeq[]>([])
@@ -37,7 +38,11 @@ watch(supportedLogLevels, (levels) => {
   if (cancel) initLogs()
 })
 
-const backend = () => (channel.value === Channel.Singbox ? singbox : clash)
+const backend = () => {
+  if (channel.value === Channel.Singbox) return singbox
+  if (channel.value === Channel.Honk) return honk
+  return clash
+}
 
 let cancel: (() => void) | undefined
 

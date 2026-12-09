@@ -37,7 +37,11 @@ export const renderRulesProvider = computed(() => {
   })
 })
 
-const load = () => (channel.value === Channel.Singbox ? import('./singbox') : import('./clash'))
+const load = () => {
+  if (channel.value === Channel.Singbox) return import('./singbox')
+  if (channel.value === Channel.Honk) return import('./honk')
+  return import('./clash')
+}
 
 export const fetchRules = async () => (await load()).fetchRules()
 

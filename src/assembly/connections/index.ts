@@ -5,11 +5,16 @@ import { CONNECTIONS_TABLE_ACCESSOR_KEY } from '@/constant'
 import type { Connection } from '@/types'
 import type { ConnectionDisplayOptions, ConnectionsSnapshot } from './accessor'
 import * as clash from './clash'
+import * as honk from './honk'
 import * as singbox from './singbox'
 
 export type { ConnectionsSnapshot }
 
-const backend = () => (channel.value === Channel.Singbox ? singbox : clash)
+const backend = () => {
+  if (channel.value === Channel.Singbox) return singbox
+  if (channel.value === Channel.Honk) return honk
+  return clash
+}
 
 export const disconnectByIdAPI = (id: string) => backend().disconnectByIdAPI(id)
 

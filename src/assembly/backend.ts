@@ -40,6 +40,7 @@ const TAILDROP_MIN_API_VERSION = 4
 export enum Channel {
   Clash = 'clash',
   Singbox = 'singbox',
+  Honk = 'honk',
 }
 
 export enum Core {
@@ -49,9 +50,11 @@ export enum Core {
   Unknown = 'unknown',
 }
 
-export const channel = computed<Channel>(() =>
-  activeBackend.value?.type === 'singbox' ? Channel.Singbox : Channel.Clash,
-)
+export const channel = computed<Channel>(() => {
+  if (activeBackend.value?.type === 'singbox') return Channel.Singbox
+  if (activeBackend.value?.type === 'honk') return Channel.Honk
+  return Channel.Clash
+})
 
 // core / apiVersion 由 assembly/version.ts 在探测 /version 后写入,
 // 后端切换时先重置为未知,避免沿用上一个后端的结论。
@@ -83,18 +86,19 @@ export const showDisplayAllFeatures = computed(
 const hard = computed(() => {
   const clash = !!activeBackend.value && channel.value === Channel.Clash
   const singbox = !!activeBackend.value && channel.value === Channel.Singbox
+  const honkNative = !!activeBackend.value && channel.value === Channel.Honk
 
   return {
-    rules: clash,
-    dnsQuery: clash,
-    dnsFlush: clash,
+    rules: clash || honkNative,
+    dnsQuery: clash || honkNative,
+    dnsFlush: clash || honkNative,
     fakeIPFlush: clash,
-    coreActions: clash,
+    coreActions: clash || honkNative,
     dashboardUpgrade: clash,
 
     tools: singbox,
     goroutines: singbox,
-    startedAt: singbox,
+    startedAt: singbox || honkNative,
     usbip: singbox && apiVersion.value >= USBIP_MIN_API_VERSION,
     openvpn: singbox && apiVersion.value >= OPENVPN_MIN_API_VERSION,
     taildrop: singbox && apiVersion.value >= TAILDROP_MIN_API_VERSION,
@@ -105,15 +109,16 @@ const soft = computed(() => {
   const singbox = core.value === Core.Singbox
   const mihomo = core.value === Core.Mihomo
   const honk = core.value === Core.Honk
+  const honkNative = channel.value === Channel.Honk
   const mihomoOrForkCore = mihomo || isForkCoreOverride.value
 
   return {
     // ---------- mihomo 内核侧 ----------
     coreUpgrade: mihomoOrForkCore,
     coreRestart: mihomoOrForkCore,
-    reloadConfigs: mihomoOrForkCore,
+    reloadConfigs: mihomoOrForkCore || honkNative,
     updateConfigs: mihomoOrForkCore,
-    updateGeoDatabase: mihomoOrForkCore,
+    updateGeoDatabase: mihomoOrForkCore || honkNative,
     // /storage/zashboard 设置同步,mihomo 扩展
     syncSettings: mihomoOrForkCore,
     independentLatency: mihomoOrForkCore,
@@ -172,6 +177,10 @@ export const probeBackend = async (
   if (backend.type === 'singbox') {
     const { probeSingboxChannel } = await import('@/api/singbox/client')
     return probeSingboxChannel(backend, timeout, signal)
+  }
+  if (backend.type === 'honk') {
+    const { probeHonkChannel } = await import('@/api/honk/client')
+    return probeHonkChannel(backend, timeout, signal)
   }
   return probeClashChannel(backend, timeout, signal)
 }
