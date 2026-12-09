@@ -1,5 +1,6 @@
 // Honk Native API 后端的日志订阅:连接 /api/v1/logs SSE 流并映射结构化字段为 Log。
 import {
+  fetchHonkRuntimeSettings,
   patchHonkRuntimeSettings,
   subscribeHonkSse,
   type RawHonkLogRecord,
@@ -61,26 +62,35 @@ const formatPayload = (record: RawHonkLogRecord): string => {
   return `${target}${record.message ?? ''}${fields}`
 }
 
+const WITHHELD_PREFIX = '[message withheld:'
+
+const syncServerLogLevel = async (level: string) => {
+  let current = configs.value?.['log-level']
+  if (!current) {
+    const settings = await fetchHonkRuntimeSettings().catch(() => null)
+    current = settings?.log?.level ?? ''
+  }
+  const serverLevel = current ? toHonkLevelParam(current) : ''
+  if (!serverLevel || (LEVEL_RANK[level] ?? 3) > (LEVEL_RANK[serverLevel] ?? 0)) {
+    const updated = await patchHonkRuntimeSettings({ log: { level } }).catch(() => null)
+    if (updated?.log?.level && configs.value) {
+      configs.value['log-level'] =
+        updated.log.level === 'warn' ? LOG_LEVEL.Warning : updated.log.level
+    }
+  }
+}
+
 export const subscribeLogs = (
   params: Record<string, string>,
   onBatch: (batch: Log[]) => void,
 ): LogsSubscription => {
   const level = toHonkLevelParam(params.level)
-  const serverLevel = toHonkLevelParam(configs.value?.['log-level'])
-  if ((LEVEL_RANK[level] ?? 3) > (LEVEL_RANK[serverLevel] ?? 3)) {
-    void patchHonkRuntimeSettings({ log: { level } })
-      .then((settings) => {
-        if (settings.log?.level && configs.value) {
-          configs.value['log-level'] =
-            settings.log.level === 'warn' ? LOG_LEVEL.Warning : settings.log.level
-        }
-      })
-      .catch(() => {})
-  }
+  void syncServerLogLevel(level)
   return subscribeHonkSse(`/api/v1/logs?level=${encodeURIComponent(level)}`, (evt) => {
     if (evt.event !== 'log') return
     try {
       const record = JSON.parse(evt.data) as RawHonkLogRecord
+      if (record.message?.startsWith(WITHHELD_PREFIX)) return
       onBatch([
         {
           type: fromHonkLogLevel(record.level),
