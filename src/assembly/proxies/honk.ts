@@ -28,6 +28,7 @@ const MAX_HONK_PROBE_TIMEOUT_MS = 30_000
 const groupIdByName = new Map<string, string>()
 const nodeIdByName = new Map<string, string>()
 const providerIdByName = new Map<string, string>()
+const providerKindByName = new Map<string, string>()
 const memberIdByGroup = new Map<string, Map<string, string>>()
 
 let fetchVersion = 0
@@ -36,6 +37,7 @@ export const resetHonkProxies = () => {
   groupIdByName.clear()
   nodeIdByName.clear()
   providerIdByName.clear()
+  providerKindByName.clear()
   memberIdByGroup.clear()
   honkNameById.clear()
 }
@@ -141,6 +143,7 @@ export const fetchProxies = async () => {
   for (const p of rawProviders) {
     providerNameById.set(p.id, p.name)
     providerIdByName.set(p.name, p.id)
+    providerKindByName.set(p.name, p.kind)
   }
 
   const nextProxyMap: Record<string, Proxy> = {}
@@ -149,16 +152,18 @@ export const fetchProxies = async () => {
   for (const node of nodes) {
     honkNameById.set(node.id, node.name)
     nodeIdByName.set(node.name, node.id)
-    const providerName = node.provider_id
-      ? (providerNameById.get(node.provider_id) ?? node.subscription_tag ?? undefined)
+    const resolvedProviderId =
+      node.provider_id ?? (node.subscription_tag ? providerIdByName.get(node.subscription_tag) : undefined)
+    const providerName = resolvedProviderId
+      ? (providerNameById.get(resolvedProviderId) ?? node.subscription_tag ?? undefined)
       : (node.subscription_tag ?? undefined)
     const proxy = nodeToProxy(node, providerName)
     nextProxyMap[node.name] = proxy
 
-    if (node.provider_id) {
-      const list = nodesByProviderId.get(node.provider_id) ?? []
+    if (resolvedProviderId) {
+      const list = nodesByProviderId.get(resolvedProviderId) ?? []
       list.push(proxy)
-      nodesByProviderId.set(node.provider_id, list)
+      nodesByProviderId.set(resolvedProviderId, list)
     }
   }
 
@@ -347,7 +352,7 @@ export const allProxiesLatencyTest = async () => {
 
 export const updateHonkProxyProvider = async (name: string) => {
   const id = providerIdByName.get(name)
-  if (!id) return
+  if (!id || id === 'inline' || providerKindByName.get(name) !== 'subscription') return
   await refreshHonkProvider(id)
 }
 

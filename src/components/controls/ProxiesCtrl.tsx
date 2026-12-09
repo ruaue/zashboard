@@ -16,6 +16,7 @@ import { isProxyNodeSearchMode, toggleProxySearchMode } from '@/composables/prox
 import { useCtrlsBar } from '@/composables/useCtrlsBar'
 import { PROXY_SORT_TYPE, PROXY_TAB_TYPE, ROUTE_NAME, SETTINGS_MENU_KEY } from '@/constant'
 import { getConnectionRule } from '@/helper'
+import { notifyRequestError } from '@/helper/requestError'
 import { getMinCardWidth } from '@/helper/utils'
 import { activeConnections } from '@/store/connections'
 import { isProxyFolderModeActive } from '@/store/proxyFolders'
@@ -66,11 +67,14 @@ export default defineComponent({
       isUpgrading.value = true
       try {
         await Promise.all(
-          proxyProviederList.value.map((provider) => updateProxyProviderAPI(provider.name)),
+          proxyProviederList.value
+            .filter((provider) => provider.vehicleType !== 'Inline')
+            .map((provider) => updateProxyProviderAPI(provider.name)),
         )
         await fetchProxies()
         isUpgrading.value = false
-      } catch {
+      } catch (e) {
+        notifyRequestError(e)
         await fetchProxies()
         isUpgrading.value = false
       }

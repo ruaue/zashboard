@@ -138,6 +138,11 @@ export interface RawHonkProvider {
     download_bytes?: string | null
     total_bytes?: string | null
   } | null
+  status?: string
+  last_error?: {
+    code?: string
+    message?: string
+  } | null
 }
 
 export interface RawHonkConnectionList {
@@ -547,10 +552,50 @@ export const fetchHonkAllProviders = async (): Promise<RawHonkProvider[]> => {
   return all
 }
 
-export const refreshHonkProvider = (providerId: string) =>
-  honkRequest<unknown>(`/api/v1/providers/${encodeURIComponent(providerId)}/refresh`, {
-    method: 'POST',
-  })
+interface RawHonkOperation {
+  operation_id?: string
+  href?: string
+  status?: string
+  error?: {
+    code?: string
+    message?: string
+  } | null
+}
+
+const PROVIDER_REFRESH_POLL_MS = 400
+const PROVIDER_REFRESH_TIMEOUT_MS = 45_000
+
+export const refreshHonkProvider = async (providerId: string): Promise<RawHonkOperation> => {
+  const accepted = await honkRequest<RawHonkOperation>(
+    `/api/v1/providers/${encodeURIComponent(providerId)}/refresh`,
+    {
+      method: 'POST',
+    },
+  )
+  const pollPath =
+    accepted.href ||
+    (accepted.operation_id
+      ? `/api/v1/operations/${encodeURIComponent(accepted.operation_id)}`
+      : null)
+  let current = accepted
+  const deadline = Date.now() + PROVIDER_REFRESH_TIMEOUT_MS
+  while (
+    pollPath &&
+    (current.status === 'accepted' || current.status === 'running') &&
+    Date.now() < deadline
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, PROVIDER_REFRESH_POLL_MS))
+    current = await honkRequest<RawHonkOperation>(pollPath)
+  }
+  if (current.status === 'failed') {
+    throw new HonkApiError(
+      502,
+      current.error?.code || 'provider_refresh_failed',
+      current.error?.message || current.error?.code || 'Provider refresh failed',
+    )
+  }
+  return current
+}
 
 export const runHonkProbe = (body: {
   target: { type: 'node'; node_id: string } | { type: 'group'; group_id: string }

@@ -52,7 +52,10 @@
             <span>{{ subscriptionInfo.expireStr }}</span>
           </div>
         </div>
-        <div class="text-base-content/60 text-xs">
+        <div
+          v-if="proxyProvider.updatedAt"
+          class="text-base-content/60 text-xs"
+        >
           {{ $t('updated') }} {{ fromNow(proxyProvider.updatedAt) }}
         </div>
       </div>
