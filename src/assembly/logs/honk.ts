@@ -1,8 +1,21 @@
 // Honk Native API 后端的日志订阅:连接 /api/v1/logs SSE 流并映射结构化字段为 Log。
-import { subscribeHonkSse, type RawHonkLogRecord } from '@/api/honk/client'
+import {
+  patchHonkRuntimeSettings,
+  subscribeHonkSse,
+  type RawHonkLogRecord,
+} from '@/api/honk/client'
+import { configs } from '@/assembly/config'
 import { LOG_LEVEL } from '@/constant'
 import type { Log } from '@/types'
 import type { LogsSubscription } from './types'
+
+const LEVEL_RANK: Record<string, number> = {
+  error: 1,
+  warn: 2,
+  info: 3,
+  debug: 4,
+  trace: 5,
+}
 
 const toHonkLevelParam = (level?: string): string => {
   switch (level?.toLowerCase()) {
@@ -53,6 +66,17 @@ export const subscribeLogs = (
   onBatch: (batch: Log[]) => void,
 ): LogsSubscription => {
   const level = toHonkLevelParam(params.level)
+  const serverLevel = toHonkLevelParam(configs.value?.['log-level'])
+  if ((LEVEL_RANK[level] ?? 3) > (LEVEL_RANK[serverLevel] ?? 3)) {
+    void patchHonkRuntimeSettings({ log: { level } })
+      .then((settings) => {
+        if (settings.log?.level && configs.value) {
+          configs.value['log-level'] =
+            settings.log.level === 'warn' ? LOG_LEVEL.Warning : settings.log.level
+        }
+      })
+      .catch(() => {})
+  }
   return subscribeHonkSse(`/api/v1/logs?level=${encodeURIComponent(level)}`, (evt) => {
     if (evt.event !== 'log') return
     try {

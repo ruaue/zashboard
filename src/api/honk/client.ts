@@ -192,6 +192,7 @@ export interface RawHonkLogRecord {
 }
 
 const sessionTokens = new Map<string, string>()
+const pendingAuthTokens = new Map<string, Promise<string | null>>()
 
 export const getHonkUrlFromBackend = (
   end: Pick<Backend, 'type' | 'protocol' | 'host' | 'port'>,
@@ -203,11 +204,7 @@ export const getHonkUrlFromBackend = (
 const backendKey = (backend: Backend, baseUrl: string) =>
   `${backend.uuid}|${baseUrl}|${backend.password}`
 
-const resolveAuthToken = async (
-  backend: Backend,
-  baseUrl: string,
-  signal?: AbortSignal,
-): Promise<string | null> => {
+const resolveAuthToken = async (backend: Backend, baseUrl: string): Promise<string | null> => {
   if (!backend.password) return null
 
   const key = backendKey(backend, baseUrl)
@@ -216,33 +213,39 @@ const resolveAuthToken = async (
 
   const sep = backend.password.indexOf(':')
   if (sep > 0 && !backend.password.startsWith('hnk1_')) {
-    try {
-      const discoveryRes = await fetch(`${baseUrl}/api`, { signal })
-      if (discoveryRes.ok) {
-        const discovery = (await discoveryRes.json()) as RawHonkDiscovery
-        if (discovery.auth?.mode === 'password') {
-          const username = backend.password.slice(0, sep)
-          const password = backend.password.slice(sep + 1)
-          const loginRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, password }),
-            signal,
-          })
-          if (loginRes.ok) {
-            const body = (await loginRes.json()) as { token?: string }
-            if (body.token) {
-              sessionTokens.set(key, body.token)
-              return body.token
-            }
-          } else if (loginRes.status === 401 || loginRes.status === 403) {
-            throw new HonkApiError(loginRes.status, 'invalid_credentials', 'Invalid credentials')
-          }
+    const inflight = pendingAuthTokens.get(key)
+    if (inflight) return inflight
+
+    const loginTask = (async (): Promise<string | null> => {
+      const discoveryRes = await fetch(`${baseUrl}/api`)
+      if (!discoveryRes.ok) {
+        return backend.password
+      }
+      const discovery = (await discoveryRes.json()) as RawHonkDiscovery
+      if (discovery.auth?.mode !== 'password') {
+        return backend.password
+      }
+      const username = backend.password.slice(0, sep)
+      const password = backend.password.slice(sep + 1)
+      const loginRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      })
+      if (loginRes.ok) {
+        const body = (await loginRes.json()) as { token?: string }
+        if (body.token) {
+          sessionTokens.set(key, body.token)
+          return body.token
         }
       }
-    } catch (e) {
-      if (e instanceof HonkApiError) throw e
-    }
+      throw await parseHonkError(loginRes)
+    })().finally(() => {
+      pendingAuthTokens.delete(key)
+    })
+
+    pendingAuthTokens.set(key, loginTask)
+    return loginTask
   }
 
   return backend.password
@@ -278,7 +281,7 @@ export const honkRequest = async <T>(path: string, init: RequestInit = {}): Prom
     throw new HonkApiError(0, 'no_backend', 'Honk backend is not configured')
   }
 
-  const token = await resolveAuthToken(backend, baseUrl, init.signal ?? undefined)
+  const token = await resolveAuthToken(backend, baseUrl)
   const headers = new Headers(init.headers)
   if (token) {
     headers.set('Authorization', `Bearer ${token}`)
@@ -324,8 +327,9 @@ export const subscribeHonkSse = (
   const run = async () => {
     let lastId = ''
     while (!controller.signal.aborted) {
+      let retryDelayMs = 1000
       try {
-        const token = await resolveAuthToken(backend, baseUrl, controller.signal)
+        const token = await resolveAuthToken(backend, baseUrl)
         const headers = new Headers({ Accept: 'text/event-stream' })
         if (token) {
           headers.set('Authorization', `Bearer ${token}`)
@@ -340,6 +344,10 @@ export const subscribeHonkSse = (
         })
 
         if (!response.ok) {
+          if ((response.status === 409 || response.status === 410) && lastId) {
+            lastId = ''
+            continue
+          }
           if (response.status === 401) {
             notifyUnauthorized(backend, baseUrl)
           }
@@ -395,14 +403,18 @@ export const subscribeHonkSse = (
         }
       } catch (e) {
         if (controller.signal.aborted) return
-        if (e instanceof HonkApiError && e.status === 401) {
-          sessionTokens.delete(key)
+        if (e instanceof HonkApiError) {
+          if (e.status === 401) {
+            sessionTokens.delete(key)
+          } else if (e.status === 403 || e.status === 404) {
+            retryDelayMs = 15000
+          }
         }
         onError?.(e)
       }
 
       if (!controller.signal.aborted) {
-        await new Promise((resolve) => setTimeout(resolve, 1000))
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs))
       }
     }
   }
@@ -433,7 +445,7 @@ export const probeHonkChannel = async (
   const latency = () => Date.now() - startAt
 
   try {
-    const token = await resolveAuthToken(backend, baseUrl, controller.signal)
+    const token = await resolveAuthToken(backend, baseUrl)
     const headers = new Headers()
     if (token) {
       headers.set('Authorization', `Bearer ${token}`)
