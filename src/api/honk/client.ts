@@ -621,7 +621,7 @@ const waitHonkOperation = async (accepted: RawHonkOperationStatus, maxWaitMs = 3
     const body = await honkRequest<RawHonkOperationStatus>(href)
     current = body
     const status = (body?.data ?? body)?.status
-    if (status && status !== 'queued' && status !== 'running') {
+    if (status && status !== 'accepted' && status !== 'queued' && status !== 'running') {
       return current
     }
     await new Promise((resolve) => setTimeout(resolve, 200))

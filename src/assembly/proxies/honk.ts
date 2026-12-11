@@ -42,13 +42,38 @@ export const resetHonkProxies = () => {
   honkNameById.clear()
 }
 
+const sampleObservedMs = (sample?: RawHonkHealthSample): number => {
+  if (!sample?.observed_at) return -Infinity
+  const ts = Date.parse(sample.observed_at)
+  return Number.isFinite(ts) ? ts : -Infinity
+}
+
+const isNewerSample = (
+  candidate?: RawHonkHealthSample,
+  current?: RawHonkHealthSample,
+): candidate is RawHonkHealthSample => {
+  if (!candidate) return false
+  if (!current) return true
+  return sampleObservedMs(candidate) >= sampleObservedMs(current)
+}
+
+const pickNewestSample = (samples: RawHonkHealthSample[]): RawHonkHealthSample | undefined => {
+  let best: RawHonkHealthSample | undefined
+  for (const sample of samples) {
+    if (isNewerSample(sample, best)) {
+      best = sample
+    }
+  }
+  return best
+}
+
 const pickHealthSample = (samples?: RawHonkHealthSample[]): RawHonkHealthSample | undefined => {
   if (!samples?.length) return undefined
-  return (
-    samples.find((s) => s.purpose === 'data' && s.transport === 'tcp') ??
-    samples.find((s) => s.purpose === 'data') ??
-    samples[0]
-  )
+  const dataTcp = samples.filter((s) => s.purpose === 'data' && s.transport === 'tcp')
+  if (dataTcp.length) return pickNewestSample(dataTcp)
+  const data = samples.filter((s) => s.purpose === 'data')
+  if (data.length) return pickNewestSample(data)
+  return pickNewestSample(samples)
 }
 
 const healthToHistory = (sample?: RawHonkHealthSample): Proxy['history'] => {
@@ -147,6 +172,7 @@ export const fetchProxies = async () => {
   }
 
   const nextProxyMap: Record<string, Proxy> = {}
+  const latestSampleByName = new Map<string, RawHonkHealthSample>()
   const nodesByProviderId = new Map<string, Proxy[]>()
 
   for (const node of nodes) {
@@ -157,6 +183,10 @@ export const fetchProxies = async () => {
     const providerName = resolvedProviderId
       ? (providerNameById.get(resolvedProviderId) ?? node.subscription_tag ?? undefined)
       : (node.subscription_tag ?? undefined)
+    const sample = pickHealthSample(node.health)
+    if (sample) {
+      latestSampleByName.set(node.name, sample)
+    }
     const proxy = nodeToProxy(node, providerName)
     nextProxyMap[node.name] = proxy
 
@@ -181,17 +211,28 @@ export const fetchProxies = async () => {
       honkNameById.set(member.id, member.name)
       memberNames.push(member.name)
 
-      if (!nextProxyMap[member.name] && member.kind === 'node') {
+      if (member.kind === 'node') {
         const sample = pickHealthSample(
           detail.runtime?.health?.filter((h) => h.member_id === member.id),
         )
-        nextProxyMap[member.name] = {
-          name: member.name,
-          type: 'node',
-          now: '',
-          history: healthToHistory(sample),
-          extra: {},
-          icon: '',
+        if (!nextProxyMap[member.name]) {
+          if (sample) {
+            latestSampleByName.set(member.name, sample)
+          }
+          nextProxyMap[member.name] = {
+            name: member.name,
+            type: 'node',
+            now: '',
+            history: healthToHistory(sample),
+            extra: {},
+            icon: '',
+          }
+        } else if (
+          !nextProxyMap[member.name].all?.length &&
+          isNewerSample(sample, latestSampleByName.get(member.name))
+        ) {
+          latestSampleByName.set(member.name, sample)
+          nextProxyMap[member.name].history = healthToHistory(sample)
         }
       }
     }
