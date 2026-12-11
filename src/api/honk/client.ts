@@ -597,7 +597,39 @@ export const refreshHonkProvider = async (providerId: string): Promise<RawHonkOp
   return current
 }
 
-export const runHonkProbe = (body: {
+interface RawHonkOperationStatus {
+  operation_id?: string
+  href?: string
+  status?: string
+  data?: {
+    operation_id?: string
+    href?: string
+    status?: string
+  }
+}
+
+const waitHonkOperation = async (accepted: RawHonkOperationStatus, maxWaitMs = 35_000) => {
+  const op = accepted?.data ?? accepted
+  const href =
+    op?.href ||
+    (op?.operation_id ? `/api/v1/operations/${encodeURIComponent(op.operation_id)}` : '')
+  if (!href) return accepted
+
+  const deadline = Date.now() + maxWaitMs
+  let current: unknown = accepted
+  while (Date.now() < deadline) {
+    const body = await honkRequest<RawHonkOperationStatus>(href)
+    current = body
+    const status = (body?.data ?? body)?.status
+    if (status && status !== 'queued' && status !== 'running') {
+      return current
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  }
+  return current
+}
+
+export const runHonkProbe = async (body: {
   target: { type: 'node'; node_id: string } | { type: 'group'; group_id: string }
   kind: 'http' | 'tcp_connect' | 'dns'
   transport: ('tcp' | 'udp')[]
@@ -605,11 +637,14 @@ export const runHonkProbe = (body: {
   warmth: 'cold' | 'warm'
   members?: 'direct' | 'leaves' | string[]
   timeout_ms?: number
-}) =>
-  honkRequest<unknown>('/api/v1/probes', {
+}) => {
+  const accepted = await honkRequest<RawHonkOperationStatus>('/api/v1/probes', {
     method: 'POST',
     body: JSON.stringify(body),
   })
+  const maxWaitMs = Math.min(45_000, Math.max(5_000, (body.timeout_ms ?? 5_000) + 5_000))
+  return waitHonkOperation(accepted, maxWaitMs)
+}
 
 export const closeHonkConnection = (id: string) =>
   honkRequest<void>(`/api/v1/connections/${encodeURIComponent(id)}`, {

@@ -1,20 +1,23 @@
-const getLatencyFromUrlAPI = (url: string) => {
+const getLatencyFromUrlAPI = (url: string, timeoutMs = 4000) => {
   return new Promise<number>((resolve) => {
+    let settled = false
     const startTime = performance.now()
     const img = document.createElement('img')
+    const finish = (latency: number) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      img.onload = null
+      img.onerror = null
+      img.src = ''
+      img.remove()
+      resolve(latency)
+    }
+    const timer = setTimeout(() => finish(0), timeoutMs)
     img.src = url + '?_=' + new Date().getTime()
     img.style.display = 'none'
-    img.onload = () => {
-      const endTime = performance.now()
-      img.remove()
-
-      resolve(endTime - startTime)
-    }
-    img.onerror = () => {
-      img.remove()
-
-      resolve(0)
-    }
+    img.onload = () => finish(performance.now() - startTime)
+    img.onerror = () => finish(0)
 
     document.body.appendChild(img)
   })
