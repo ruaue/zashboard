@@ -1,0 +1,1 @@
+import{N as e,h as t,m as n}from"./index-CnyHvpp8.js";var r=async()=>{t.value=((await e()).rules??[]).map(e=>({type:e.kind===`fallback`?`Fallback`:e.must?`Rule (must)`:`Rule`,payload:e.expression,proxy:e.outbound,size:0,uuid:e.rule_id,index:e.index})),n.value=[]};export{r as fetchRules};
