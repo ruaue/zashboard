@@ -296,6 +296,7 @@ export const honkRequest = async <T>(path: string, init: RequestInit = {}): Prom
   }
 
   const response = await fetch(`${baseUrl}${path}`, {
+    cache: 'no-store',
     ...init,
     headers,
   })
@@ -597,18 +598,33 @@ export const refreshHonkProvider = async (providerId: string): Promise<RawHonkOp
   return current
 }
 
-interface RawHonkOperationStatus {
+export interface RawHonkProbeResultRow extends RawHonkHealthSample {
+  member_id?: string
+  resolved_leaf_node_id?: string | null
+  health_updated?: boolean
+}
+
+export interface RawHonkOperationStatus {
   operation_id?: string
   href?: string
   status?: string
+  result?: {
+    results?: RawHonkProbeResultRow[]
+  } | null
   data?: {
     operation_id?: string
     href?: string
     status?: string
+    result?: {
+      results?: RawHonkProbeResultRow[]
+    } | null
   }
 }
 
-const waitHonkOperation = async (accepted: RawHonkOperationStatus, maxWaitMs = 35_000) => {
+const waitHonkOperation = async (
+  accepted: RawHonkOperationStatus,
+  maxWaitMs = 35_000,
+): Promise<RawHonkOperationStatus> => {
   const op = accepted?.data ?? accepted
   const href =
     op?.href ||
@@ -616,7 +632,7 @@ const waitHonkOperation = async (accepted: RawHonkOperationStatus, maxWaitMs = 3
   if (!href) return accepted
 
   const deadline = Date.now() + maxWaitMs
-  let current: unknown = accepted
+  let current: RawHonkOperationStatus = accepted
   while (Date.now() < deadline) {
     const body = await honkRequest<RawHonkOperationStatus>(href)
     current = body

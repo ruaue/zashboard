@@ -10,6 +10,7 @@ import {
   selectHonkGroupMember,
   type RawHonkHealthSample,
   type RawHonkNode,
+  type RawHonkOperationStatus,
 } from '@/api/honk/client'
 import { disconnectByIdAPI } from '@/assembly/connections'
 import { NOT_CONNECTED, PROXY_TYPE } from '@/constant'
@@ -68,12 +69,42 @@ const pickNewestSample = (samples: RawHonkHealthSample[]): RawHonkHealthSample |
 }
 
 const pickHealthSample = (samples?: RawHonkHealthSample[]): RawHonkHealthSample | undefined => {
-  if (!samples?.length) return undefined
-  const dataTcp = samples.filter((s) => s.purpose === 'data' && s.transport === 'tcp')
+  const usable = samples?.filter((s) => s.state !== 'unknown')
+  if (!usable?.length) return undefined
+  const dataTcp = usable.filter((s) => s.purpose === 'data' && s.transport === 'tcp')
   if (dataTcp.length) return pickNewestSample(dataTcp)
-  const data = samples.filter((s) => s.purpose === 'data')
+  const data = usable.filter((s) => s.purpose === 'data')
   if (data.length) return pickNewestSample(data)
-  return pickNewestSample(samples)
+  return pickNewestSample(usable)
+}
+
+const applyProbeOperationResults = (op?: RawHonkOperationStatus) => {
+  const rows = (op?.data ?? op)?.result?.results
+  if (!rows?.length) return
+  const byLeaf = new Map<string, RawHonkHealthSample[]>()
+  for (const row of rows) {
+    const leafId = row.resolved_leaf_node_id || row.member_id
+    if (!leafId) continue
+    const leafName = honkNameById.get(leafId)
+    if (!leafName) continue
+    const list = byLeaf.get(leafName) ?? []
+    list.push(row)
+    byLeaf.set(leafName, list)
+  }
+  if (!byLeaf.size) return
+  const next = { ...proxyMap.value }
+  let changed = false
+  for (const [leafName, samples] of byLeaf) {
+    const target = next[leafName]
+    if (!target || target.all?.length) continue
+    const sample = pickHealthSample(samples)
+    if (!sample) continue
+    next[leafName] = { ...target, history: healthToHistory(sample) }
+    changed = true
+  }
+  if (changed) {
+    proxyMap.value = next
+  }
 }
 
 const healthToHistory = (sample?: RawHonkHealthSample): Proxy['history'] => {
@@ -211,28 +242,22 @@ export const fetchProxies = async () => {
       honkNameById.set(member.id, member.name)
       memberNames.push(member.name)
 
-      if (member.kind === 'node') {
+      if (member.kind === 'node' && !nextProxyMap[member.name]) {
         const sample = pickHealthSample(
-          detail.runtime?.health?.filter((h) => h.member_id === member.id),
+          detail.runtime?.health?.filter(
+            (h) => h.member_id === member.id || h.resolved_leaf_node_id === member.id,
+          ),
         )
-        if (!nextProxyMap[member.name]) {
-          if (sample) {
-            latestSampleByName.set(member.name, sample)
-          }
-          nextProxyMap[member.name] = {
-            name: member.name,
-            type: 'node',
-            now: '',
-            history: healthToHistory(sample),
-            extra: {},
-            icon: '',
-          }
-        } else if (
-          !nextProxyMap[member.name].all?.length &&
-          isNewerSample(sample, latestSampleByName.get(member.name))
-        ) {
+        if (sample) {
           latestSampleByName.set(member.name, sample)
-          nextProxyMap[member.name].history = healthToHistory(sample)
+        }
+        nextProxyMap[member.name] = {
+          name: member.name,
+          type: 'node',
+          now: '',
+          history: healthToHistory(sample),
+          extra: {},
+          icon: '',
         }
       }
     }
@@ -256,6 +281,29 @@ export const fetchProxies = async () => {
 
     if (memberNames.length > 0) {
       nextGroupList.push(detail.name)
+    }
+  }
+
+  // 把各组 runtime.health（含嵌套子组解析出的 resolved_leaf_node_id）最新延迟回填到叶子节点
+  for (const detail of details) {
+    const byLeaf = new Map<string, RawHonkHealthSample[]>()
+    for (const h of detail.runtime?.health ?? []) {
+      const leafId = h.resolved_leaf_node_id || h.member_id
+      if (!leafId) continue
+      const leafName = honkNameById.get(leafId)
+      if (!leafName) continue
+      const list = byLeaf.get(leafName) ?? []
+      list.push(h)
+      byLeaf.set(leafName, list)
+    }
+    for (const [leafName, samples] of byLeaf) {
+      const node = nextProxyMap[leafName]
+      if (!node || node.all?.length) continue
+      const sample = pickHealthSample(samples)
+      if (isNewerSample(sample, latestSampleByName.get(leafName))) {
+        latestSampleByName.set(leafName, sample)
+        node.history = healthToHistory(sample)
+      }
     }
   }
 
@@ -317,8 +365,9 @@ export const proxyLatencyTest = async (
   const nodeId = nodeIdByName.get(proxyName) ?? memberId
 
   try {
+    let op: RawHonkOperationStatus | undefined
     if (groupId && memberId) {
-      await runHonkProbe({
+      op = await runHonkProbe({
         target: { type: 'group', group_id: groupId },
         members: [memberId],
         kind: 'http',
@@ -328,7 +377,7 @@ export const proxyLatencyTest = async (
         timeout_ms: clampedTimeoutMs(timeout),
       })
     } else if (nodeId) {
-      await runHonkProbe({
+      op = await runHonkProbe({
         target: { type: 'node', node_id: nodeId },
         kind: 'http',
         transport: ['tcp'],
@@ -337,7 +386,7 @@ export const proxyLatencyTest = async (
         timeout_ms: clampedTimeoutMs(timeout),
       })
     } else if (groupIdByName.has(proxyName)) {
-      await runHonkProbe({
+      op = await runHonkProbe({
         target: { type: 'group', group_id: groupIdByName.get(proxyName)! },
         kind: 'http',
         transport: ['tcp'],
@@ -346,6 +395,7 @@ export const proxyLatencyTest = async (
         timeout_ms: clampedTimeoutMs(timeout),
       })
     }
+    applyProbeOperationResults(op)
   } catch {
     showNotification({
       content: 'testFailedTip',
@@ -361,7 +411,7 @@ export const proxyGroupLatencyTest = async (proxyGroupName: string) => {
   const groupId = groupIdByName.get(proxyGroupName)
   if (!groupId) return
 
-  await runHonkProbe({
+  const op = await runHonkProbe({
     target: { type: 'group', group_id: groupId },
     members: 'direct',
     kind: 'http',
@@ -370,6 +420,7 @@ export const proxyGroupLatencyTest = async (proxyGroupName: string) => {
     warmth: 'cold',
     timeout_ms: clampedTimeoutMs(Math.max(5000, speedtestTimeout.value)),
   })
+  applyProbeOperationResults(op)
   await fetchProxies()
 }
 
