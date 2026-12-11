@@ -1,4 +1,5 @@
 import { can, type Cap } from '@/assembly/backend'
+import { currentRouteName } from '@/assembly/route'
 import { ROUTE_NAME } from '@/constant'
 import { renderRoutes } from '@/helper'
 import { i18n } from '@/i18n'
@@ -117,7 +118,12 @@ router.beforeEach((to, from) => {
 })
 
 router.afterEach((to) => {
+  currentRouteName.value = to.name
   setTitleByName(to.name)
+})
+
+void router.isReady().then(() => {
+  currentRouteName.value = router.currentRoute.value.name
 })
 
 watch([language, activeBackend], () => {

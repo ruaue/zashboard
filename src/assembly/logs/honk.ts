@@ -6,8 +6,8 @@ import {
   type RawHonkLogRecord,
 } from '@/api/honk/client'
 import { configs } from '@/assembly/config'
+import { currentRouteName } from '@/assembly/route'
 import { LOG_LEVEL, ROUTE_NAME } from '@/constant'
-import router from '@/router'
 import type { Log } from '@/types'
 import { watch } from 'vue'
 import type { LogsSubscription } from './types'
@@ -121,7 +121,7 @@ export const subscribeLogs = (
 
   // HTTP/1.1 浏览器同源仅 6 槽位:仅在日志页可见时保持 /api/v1/logs SSE,切走立即释放连接。
   const stopWatch = watch(
-    () => router.currentRoute.value.name === ROUTE_NAME.logs,
+    () => currentRouteName.value === ROUTE_NAME.logs,
     (onLogsPage) => {
       if (onLogsPage) openSse()
       else closeSse()

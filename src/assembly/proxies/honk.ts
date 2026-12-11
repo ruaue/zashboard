@@ -186,13 +186,16 @@ const parseProviderTraffic = (
 
 const loadAllGroupDetails = async (): Promise<RawHonkGroupDetail[]> => {
   try {
-    return await fetchHonkGroupsFull()
+    const full = await fetchHonkGroupsFull()
+    if (Array.isArray(full) && full.every((g) => Array.isArray(g.members))) {
+      return full
+    }
   } catch {
     // 兼容不支持 ?detail=full 的旧版 honk 服务端,限制并发避免打满 HTTP/1.1 槽位。
-    const summaries = await fetchHonkGroups()
-    const limit = pLimit(3)
-    return Promise.all(summaries.map((s) => limit(() => fetchHonkGroupDetail(s.id))))
   }
+  const summaries = await fetchHonkGroups()
+  const limit = pLimit(3)
+  return Promise.all(summaries.map((s) => limit(() => fetchHonkGroupDetail(s.id))))
 }
 
 export const fetchProxies = async () => {

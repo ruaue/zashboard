@@ -2,8 +2,8 @@
 // /api/v1/runtime/memory(Overview 2s、离页 5s、后台标签页暂停),不再额外占用
 // 一条常驻 HTTP/1.1 SSE 槽位,产出与 Clash WS 相同的 { data, close } 流。
 import { fetchHonkRuntime, fetchHonkRuntimeMemory } from '@/api/honk/client'
+import { currentRouteName } from '@/assembly/route'
 import { ROUTE_NAME } from '@/constant'
-import router from '@/router'
 import { ref, watch, type Ref } from 'vue'
 
 export interface HonkStream<T> {
@@ -27,7 +27,7 @@ let stopRouteWatch: (() => void) | null = null
 let sharedActive = false
 let inFlight = false
 
-const isOverviewActive = () => router.currentRoute.value.name === ROUTE_NAME.overview
+const isOverviewActive = () => currentRouteName.value === ROUTE_NAME.overview
 
 const scheduleNext = () => {
   if (!sharedActive) return
@@ -96,15 +96,12 @@ const ensureShared = () => {
   if (sharedActive) return
   sharedActive = true
   void pollOnce()
-  stopRouteWatch = watch(
-    () => router.currentRoute.value.name,
-    (name) => {
-      if (name === ROUTE_NAME.overview) {
-        if (pollTimer) clearTimeout(pollTimer)
-        void pollOnce()
-      }
-    },
-  )
+  stopRouteWatch = watch(currentRouteName, (name) => {
+    if (name === ROUTE_NAME.overview) {
+      if (pollTimer) clearTimeout(pollTimer)
+      void pollOnce()
+    }
+  })
 }
 
 export const fetchMemoryAPI = <T>(): HonkStream<T> => {
