@@ -86,7 +86,7 @@ import SideBar from '@/components/sidebar/SideBar.vue'
 import { dockTop } from '@/composables/paddingViews'
 import { checkUIUpdate } from '@/assembly/version'
 import { useSwipeRouter } from '@/composables/swipe'
-import { ROUTE_ICON_MAP } from '@/constant'
+import { ROUTE_ICON_MAP, ROUTE_NAME } from '@/constant'
 import { renderRoutes } from '@/helper'
 import { isMiddleScreen } from '@/helper/utils'
 import { fetchProxies } from '@/assembly/proxies'
@@ -154,7 +154,9 @@ watch(
 
 watch(documentVisible, () => {
   if (documentVisible.value !== 'visible') return
-  fetchProxies()
+  if (router.currentRoute.value.name === ROUTE_NAME.proxies) {
+    fetchProxies()
+  }
 })
 
 checkUIUpdate()

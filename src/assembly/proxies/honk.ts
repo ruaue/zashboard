@@ -5,9 +5,11 @@ import {
   fetchHonkAllProviders,
   fetchHonkGroupDetail,
   fetchHonkGroups,
+  fetchHonkGroupsFull,
   refreshHonkProvider,
   runHonkProbe,
   selectHonkGroupMember,
+  type RawHonkGroupDetail,
   type RawHonkHealthSample,
   type RawHonkNode,
   type RawHonkOperationStatus,
@@ -182,14 +184,24 @@ const parseProviderTraffic = (
   }
 }
 
+const loadAllGroupDetails = async (): Promise<RawHonkGroupDetail[]> => {
+  try {
+    return await fetchHonkGroupsFull()
+  } catch {
+    // 兼容不支持 ?detail=full 的旧版 honk 服务端,限制并发避免打满 HTTP/1.1 槽位。
+    const summaries = await fetchHonkGroups()
+    const limit = pLimit(3)
+    return Promise.all(summaries.map((s) => limit(() => fetchHonkGroupDetail(s.id))))
+  }
+}
+
 export const fetchProxies = async () => {
   const currentVersion = ++fetchVersion
-  const [summaries, nodes, rawProviders] = await Promise.all([
-    fetchHonkGroups(),
+  const [details, nodes, rawProviders] = await Promise.all([
+    loadAllGroupDetails(),
     fetchHonkAllNodes().catch(() => [] as RawHonkNode[]),
     fetchHonkAllProviders().catch(() => []),
   ])
-  const details = await Promise.all(summaries.map((s) => fetchHonkGroupDetail(s.id)))
 
   if (currentVersion !== fetchVersion) return
 
@@ -210,7 +222,8 @@ export const fetchProxies = async () => {
     honkNameById.set(node.id, node.name)
     nodeIdByName.set(node.name, node.id)
     const resolvedProviderId =
-      node.provider_id ?? (node.subscription_tag ? providerIdByName.get(node.subscription_tag) : undefined)
+      node.provider_id ??
+      (node.subscription_tag ? providerIdByName.get(node.subscription_tag) : undefined)
     const providerName = resolvedProviderId
       ? (providerNameById.get(resolvedProviderId) ?? node.subscription_tag ?? undefined)
       : (node.subscription_tag ?? undefined)
@@ -337,18 +350,34 @@ export const handlerProxySelect = async (proxyGroupName: string, proxyName: stri
     throw new Error(`Unknown honk group or member: ${proxyGroupName} / ${proxyName}`)
   }
 
-  await selectHonkGroupMember(groupId, memberId)
-  if (proxyMap.value[proxyGroupName]) {
-    proxyMap.value[proxyGroupName].now = proxyName
+  const groupEntry = proxyMap.value[proxyGroupName]
+  const previousNow = groupEntry?.now
+  if (groupEntry) {
+    groupEntry.now = proxyName
+  }
+
+  try {
+    await selectHonkGroupMember(groupId, memberId)
+  } catch (error) {
+    if (groupEntry && previousNow !== undefined) {
+      groupEntry.now = previousNow
+    }
+    throw error
   }
 
   if (automaticDisconnection.value) {
-    activeConnections.value
-      .filter((c) => getConnectionChains(c).includes(proxyGroupName))
-      .forEach((c) => disconnectByIdAPI(c.id).catch(() => {}))
+    const limit = pLimit(2)
+    const toClose = activeConnections.value.filter((c) =>
+      getConnectionChains(c).includes(proxyGroupName),
+    )
+    void Promise.allSettled(
+      toClose.map((c) =>
+        limit(async () => {
+          await disconnectByIdAPI(c.id)
+        }),
+      ),
+    )
   }
-
-  await fetchProxies()
 }
 
 const clampedTimeoutMs = (timeout?: number) =>
@@ -407,7 +436,7 @@ export const proxyLatencyTest = async (
   }
 }
 
-export const proxyGroupLatencyTest = async (proxyGroupName: string) => {
+export const proxyGroupLatencyTest = async (proxyGroupName: string, skipRefresh = false) => {
   const groupId = groupIdByName.get(proxyGroupName)
   if (!groupId) return
 
@@ -421,14 +450,17 @@ export const proxyGroupLatencyTest = async (proxyGroupName: string) => {
     timeout_ms: clampedTimeoutMs(Math.max(5000, speedtestTimeout.value)),
   })
   applyProbeOperationResults(op)
-  await fetchProxies()
+  if (!skipRefresh) {
+    await fetchProxies()
+  }
 }
 
 export const allProxiesLatencyTest = async () => {
   const limit = pLimit(2)
   await Promise.allSettled(
-    proxyGroupList.value.map((groupName) => limit(() => proxyGroupLatencyTest(groupName))),
+    proxyGroupList.value.map((groupName) => limit(() => proxyGroupLatencyTest(groupName, true))),
   )
+  await fetchProxies()
   showNotification({
     content: 'testFinishedResultTip',
     params: {
@@ -451,7 +483,7 @@ export const updateHonkProxyProvider = async (name: string) => {
 export const healthCheckHonkProxyProvider = async (name: string) => {
   const provider = proxyProviederList.value.find((p) => p.name === name)
   if (!provider) return
-  const limit = pLimit(4)
+  const limit = pLimit(2)
   await Promise.allSettled(
     provider.proxies.map((proxy) =>
       limit(async () => {

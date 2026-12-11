@@ -49,15 +49,25 @@ export const fetchConfigs = async () => {
 }
 
 export const updateConfigs = async (cfg: Record<string, string | boolean | object | number>) => {
-  const tasks: Promise<unknown>[] = []
-  if (typeof cfg.mode === 'string') {
-    tasks.push(setHonkMode(cfg.mode))
+  const [modeRes, settingsRes] = await Promise.all([
+    typeof cfg.mode === 'string' ? setHonkMode(cfg.mode) : Promise.resolve(null),
+    typeof cfg['log-level'] === 'string'
+      ? patchHonkRuntimeSettings({ log: { level: toHonkLogLevel(cfg['log-level']) } })
+      : Promise.resolve(null),
+  ])
+
+  const next: Config = { ...(configs.value ?? defaultConfig) }
+  if (modeRes) {
+    next.mode = modeRes.mode ?? ''
+    if (modeRes.mode_list?.length) {
+      next['mode-list'] = modeRes.mode_list
+      next.modes = modeRes.mode_list
+    }
   }
-  if (typeof cfg['log-level'] === 'string') {
-    tasks.push(patchHonkRuntimeSettings({ log: { level: toHonkLogLevel(cfg['log-level']) } }))
+  if (settingsRes?.log?.level) {
+    next['log-level'] = fromHonkLogLevel(settingsRes.log.level)
   }
-  await Promise.all(tasks)
-  await fetchConfigs()
+  configs.value = next
 }
 
 export const queryHonkDNS = async (params: {

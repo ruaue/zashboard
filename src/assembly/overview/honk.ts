@@ -1,7 +1,10 @@
-// Honk Native API 后端的概览统计组装:通过 /api/v1/events 触发与兜底 1s 轮询
-// 拉取 /api/v1/runtime 与 /api/v1/runtime/memory,产出与 Clash WS 相同的 { data, close } 流。
-import { fetchHonkRuntime, fetchHonkRuntimeMemory, subscribeHonkSse } from '@/api/honk/client'
-import { ref, type Ref } from 'vue'
+// Honk Native API 后端的概览统计组装:按当前路由自适应轮询 /api/v1/runtime 与
+// /api/v1/runtime/memory(Overview 2s、离页 5s、后台标签页暂停),不再额外占用
+// 一条常驻 HTTP/1.1 SSE 槽位,产出与 Clash WS 相同的 { data, close } 流。
+import { fetchHonkRuntime, fetchHonkRuntimeMemory } from '@/api/honk/client'
+import { ROUTE_NAME } from '@/constant'
+import router from '@/router'
+import { ref, watch, type Ref } from 'vue'
 
 export interface HonkStream<T> {
   data: Ref<T | undefined>
@@ -11,17 +14,38 @@ export interface HonkStream<T> {
 type MemoryPayload = { inuse: number; goroutines?: number }
 type TrafficPayload = { up: number; down: number; upTotal: number; downTotal: number }
 
+const OVERVIEW_POLL_MS = 2000
+const BACKGROUND_POLL_MS = 5000
+
 const memoryListeners = new Set<(v: MemoryPayload) => void>()
 const trafficListeners = new Set<(v: TrafficPayload) => void>()
 
 let latestMemory: MemoryPayload | null = null
 let latestTraffic: TrafficPayload | null = null
-let sseHandle: { close: () => void } | null = null
-let fallbackTimer: ReturnType<typeof setInterval> | null = null
+let pollTimer: ReturnType<typeof setTimeout> | null = null
+let stopRouteWatch: (() => void) | null = null
+let sharedActive = false
 let inFlight = false
 
+const isOverviewActive = () => router.currentRoute.value.name === ROUTE_NAME.overview
+
+const scheduleNext = () => {
+  if (!sharedActive) return
+  if (pollTimer) clearTimeout(pollTimer)
+  const delay = isOverviewActive() ? OVERVIEW_POLL_MS : BACKGROUND_POLL_MS
+  pollTimer = setTimeout(() => {
+    void pollOnce()
+  }, delay)
+}
+
 const pollOnce = async () => {
-  if (inFlight || (memoryListeners.size === 0 && trafficListeners.size === 0)) return
+  if (!sharedActive || inFlight || (memoryListeners.size === 0 && trafficListeners.size === 0)) {
+    return
+  }
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+    scheduleNext()
+    return
+  }
   inFlight = true
   try {
     const [runtime, memory] = await Promise.all([
@@ -52,31 +76,35 @@ const pollOnce = async () => {
     // 后台轮询失败保持静默,由下一次 tick 恢复
   } finally {
     inFlight = false
+    scheduleNext()
   }
 }
 
 const stopShared = () => {
-  sseHandle?.close()
-  sseHandle = null
-  if (fallbackTimer) {
-    clearInterval(fallbackTimer)
-    fallbackTimer = null
+  sharedActive = false
+  stopRouteWatch?.()
+  stopRouteWatch = null
+  if (pollTimer) {
+    clearTimeout(pollTimer)
+    pollTimer = null
   }
   latestMemory = null
   latestTraffic = null
 }
 
 const ensureShared = () => {
-  if (sseHandle) return
+  if (sharedActive) return
+  sharedActive = true
   void pollOnce()
-  sseHandle = subscribeHonkSse('/api/v1/events?kinds=stream.ready,runtime.updated', (evt) => {
-    if (evt.event === 'runtime.updated') {
-      void pollOnce()
-    }
-  })
-  fallbackTimer = setInterval(() => {
-    void pollOnce()
-  }, 1500)
+  stopRouteWatch = watch(
+    () => router.currentRoute.value.name,
+    (name) => {
+      if (name === ROUTE_NAME.overview) {
+        if (pollTimer) clearTimeout(pollTimer)
+        void pollOnce()
+      }
+    },
+  )
 }
 
 export const fetchMemoryAPI = <T>(): HonkStream<T> => {

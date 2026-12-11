@@ -79,7 +79,9 @@ import { ruleDisplayStyle } from '@/store/settings'
 import type { Rule } from '@/types'
 import { computed, provide, ref } from 'vue'
 
-fetchRules()
+if (rules.value.length === 0) {
+  fetchRules()
+}
 
 const expandedRule = ref<string | null>(null)
 provide('expandedRule', expandedRule)

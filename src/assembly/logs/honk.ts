@@ -6,8 +6,10 @@ import {
   type RawHonkLogRecord,
 } from '@/api/honk/client'
 import { configs } from '@/assembly/config'
-import { LOG_LEVEL } from '@/constant'
+import { LOG_LEVEL, ROUTE_NAME } from '@/constant'
+import router from '@/router'
 import type { Log } from '@/types'
+import { watch } from 'vue'
 import type { LogsSubscription } from './types'
 
 const LEVEL_RANK: Record<string, number> = {
@@ -85,20 +87,53 @@ export const subscribeLogs = (
   onBatch: (batch: Log[]) => void,
 ): LogsSubscription => {
   const level = toHonkLevelParam(params.level)
-  void syncServerLogLevel(level)
-  return subscribeHonkSse(`/api/v1/logs?level=${encodeURIComponent(level)}`, (evt) => {
-    if (evt.event !== 'log') return
-    try {
-      const record = JSON.parse(evt.data) as RawHonkLogRecord
-      if (record.message?.startsWith(WITHHELD_PREFIX)) return
-      onBatch([
-        {
-          type: fromHonkLogLevel(record.level),
-          payload: formatPayload(record),
-        },
-      ])
-    } catch {
-      // skip malformed log event
+  let sse: { close: () => void } | null = null
+  let disposed = false
+  let syncedLevel = false
+
+  const closeSse = () => {
+    sse?.close()
+    sse = null
+  }
+
+  const openSse = () => {
+    if (disposed || sse) return
+    if (!syncedLevel) {
+      syncedLevel = true
+      void syncServerLogLevel(level)
     }
-  })
+    sse = subscribeHonkSse(`/api/v1/logs?level=${encodeURIComponent(level)}`, (evt) => {
+      if (evt.event !== 'log') return
+      try {
+        const record = JSON.parse(evt.data) as RawHonkLogRecord
+        if (record.message?.startsWith(WITHHELD_PREFIX)) return
+        onBatch([
+          {
+            type: fromHonkLogLevel(record.level),
+            payload: formatPayload(record),
+          },
+        ])
+      } catch {
+        // skip malformed log event
+      }
+    })
+  }
+
+  // HTTP/1.1 浏览器同源仅 6 槽位:仅在日志页可见时保持 /api/v1/logs SSE,切走立即释放连接。
+  const stopWatch = watch(
+    () => router.currentRoute.value.name === ROUTE_NAME.logs,
+    (onLogsPage) => {
+      if (onLogsPage) openSse()
+      else closeSse()
+    },
+    { immediate: true },
+  )
+
+  return {
+    close: () => {
+      disposed = true
+      stopWatch()
+      closeSse()
+    },
+  }
 }

@@ -8,6 +8,7 @@ import {
   type RawHonkConnectionList,
 } from '@/api/honk/client'
 import { resolveHonkName } from '@/assembly/proxies/honkCatalog'
+import { activeConnections } from '@/store/connections'
 import type { Connection, HonkConnectionRawMessage } from '@/types'
 import { shallowRef, type Ref } from 'vue'
 import {
@@ -21,7 +22,10 @@ type HonkConnectionItem = HonkConnectionRawMessage & {
   _network: 'tcp' | 'udp'
 }
 
-export const disconnectByIdAPI = closeHonkConnection
+export const disconnectByIdAPI = async (id: string) => {
+  activeConnections.value = activeConnections.value.filter((c) => c.id !== id)
+  return closeHonkConnection(id)
+}
 
 export const disconnectAllAPI = closeAllHonkConnections
 

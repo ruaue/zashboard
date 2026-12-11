@@ -508,6 +508,9 @@ export const setHonkMode = (mode: string) =>
 
 export const fetchHonkGroups = () => honkRequest<RawHonkGroupSummary[]>('/api/v1/groups')
 
+export const fetchHonkGroupsFull = () =>
+  honkRequest<RawHonkGroupDetail[]>('/api/v1/groups?detail=full')
+
 export const fetchHonkGroupDetail = (groupId: string) =>
   honkRequest<RawHonkGroupDetail>(`/api/v1/groups/${encodeURIComponent(groupId)}`)
 
