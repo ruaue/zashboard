@@ -1,0 +1,1 @@
+import{h as e,m as t}from"./index-B1GBQUi9.js";var n=async()=>{e.value=[],t.value=[]};export{n as fetchRules};
