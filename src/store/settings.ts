@@ -298,6 +298,28 @@ export const earthManualOrigin = useStorage<EarthManualOriginSetting>(
     longitude: null,
   },
 )
+// Stored settings are untrusted JSON: normalize the manual origin so a
+// missing/non-string name or non-numeric coordinate can never reach the
+// renderer. Also drop the pre-accuracy earth IP-service selection key.
+{
+  const stored = earthManualOrigin.value as Partial<EarthManualOriginSetting> | null
+  const coordinate = (value: unknown) =>
+    typeof value === 'number' && Number.isFinite(value) ? value : null
+
+  earthManualOrigin.value = {
+    name: typeof stored?.name === 'string' ? stored.name.slice(0, 64) : '',
+    latitude: coordinate(stored?.latitude),
+    longitude: coordinate(stored?.longitude),
+  }
+  if (earthOriginMode.value !== 'manual') earthOriginMode.value = 'auto'
+
+  try {
+    localStorage.removeItem('config/earth-ip-info-api')
+  } catch {
+    // Storage may be unavailable in embedded contexts; cleanup is optional.
+  }
+}
+
 export const earthVisualMode = useStorage<'flat' | 'space'>('config/earth-visual-mode', 'flat')
 export const topologyApplyConnectionFilter = useStorage(
   'config/topology-apply-connection-filter',

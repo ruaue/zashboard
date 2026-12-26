@@ -22,6 +22,9 @@ const DATABASE_STORE = 'city-database'
 const DATABASE_KEY = 'ip2location-lite-db11-v1'
 const DATABASE_TTL = 30 * 24 * 60 * 60 * 1000
 const STORAGE_HEADROOM = 16 * 1024 * 1024
+// A mirror that makes no progress for this long is treated as dead so the
+// next mirror gets a chance instead of hanging the download forever.
+const MIRROR_STALL_TIMEOUT = 20_000
 
 interface CachedDatabase {
   blob: Blob
@@ -69,6 +72,29 @@ const readCachedDatabase = async (): Promise<CachedDatabase | undefined> => {
   }).finally(() => database.close())
 }
 
+// Older builds cached a different database (DB-IP, ~130MB) under another
+// key. Nothing reads it anymore, so drop every non-current key eagerly:
+// otherwise users who decline the new download keep the orphan forever and
+// the storage estimate counts it against the space check.
+const pruneStaleCachedDatabases = async () => {
+  const database = await openDatabase()
+
+  return new Promise<void>((resolve, reject) => {
+    const transaction = database.transaction(DATABASE_STORE, 'readwrite')
+    const store = transaction.objectStore(DATABASE_STORE)
+    const request = store.getAllKeys()
+
+    request.onsuccess = () => {
+      for (const key of request.result) {
+        if (key !== DATABASE_KEY) store.delete(key)
+      }
+    }
+    transaction.oncomplete = () => resolve()
+    transaction.onerror = () => reject(transaction.error)
+    transaction.onabort = () => reject(transaction.error)
+  }).finally(() => database.close())
+}
+
 const writeCachedDatabase = async (value: CachedDatabase) => {
   const database = await openDatabase()
 
@@ -112,6 +138,7 @@ const init = async () => {
   post({ type: 'status', status: 'checking' })
 
   try {
+    await pruneStaleCachedDatabases().catch(() => {})
     const cached = await readCachedDatabase()
 
     if (!cached) {
@@ -139,6 +166,10 @@ const init = async () => {
 }
 
 const ensureStorageSpace = async () => {
+  // Free any orphaned old-database blob before measuring usage, or it can
+  // make the space check report a false shortage.
+  await pruneStaleCachedDatabases().catch(() => {})
+
   try {
     const estimate = await navigator.storage?.estimate()
 
@@ -189,8 +220,25 @@ const download = async (background = false) => {
     let lastError: unknown
 
     for (const url of IP2LOCATION_CITY_URLS) {
+      // Per-mirror attempt: abort if the connection hangs or the stream
+      // stalls, while still honoring the user's cancel signal.
+      const attemptController = new AbortController()
+      const abortAttempt = () => attemptController.abort()
+      let stallTimer: ReturnType<typeof setTimeout> | undefined
+      const armStallTimer = () => {
+        clearTimeout(stallTimer)
+        stallTimer = setTimeout(abortAttempt, MIRROR_STALL_TIMEOUT)
+      }
+
+      if (controller.signal.aborted) {
+        attemptController.abort()
+      } else {
+        controller.signal.addEventListener('abort', abortAttempt, { once: true })
+      }
+      armStallTimer()
+
       try {
-        const response = await fetch(url, { signal: controller.signal })
+        const response = await fetch(url, { signal: attemptController.signal })
 
         if (!response.ok || !response.body) {
           throw new WorkerError('network')
@@ -203,6 +251,7 @@ const download = async (background = false) => {
 
         const progressStream = new TransformStream<Uint8Array, Uint8Array>({
           transform(chunk, streamController) {
+            armStallTimer()
             received += chunk.byteLength
             if (!background) post({ type: 'status', status: 'downloading', received, total })
             streamController.enqueue(chunk)
@@ -225,6 +274,9 @@ const download = async (background = false) => {
           blob = await new Response(decompressed).blob()
         } catch (error) {
           if (controller.signal.aborted) throw error
+          // Attempt aborted without a user cancel means the stall timer
+          // fired; report it as a mirror failure so the next one is tried.
+          if (attemptController.signal.aborted) throw new WorkerError('network')
           throw new WorkerError('decompress')
         }
 
@@ -246,10 +298,16 @@ const download = async (background = false) => {
         return
       } catch (error) {
         if (controller.signal.aborted) throw error
-        lastError = error
+        lastError =
+          attemptController.signal.aborted && !(error instanceof WorkerError)
+            ? new WorkerError('network')
+            : error
         // Try the next mirror. Storage failures are local, not mirror-specific,
         // so there is no point retrying them against every CDN.
         if (error instanceof WorkerError && error.code === 'storage') break
+      } finally {
+        clearTimeout(stallTimer)
+        controller.signal.removeEventListener('abort', abortAttempt)
       }
     }
 

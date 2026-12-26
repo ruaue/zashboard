@@ -558,7 +558,6 @@ const en = {
   earthVisualStyle: 'Globe style',
   earthVisualStyle_space: 'Space',
   earthVisualStyle_flat: 'Flat',
-  earthOriginAPI: 'Public IP service',
   earthOriginMode: 'Origin',
   earthOriginMode_auto: 'Auto (egress IP)',
   earthOriginMode_manual: 'Manual origin',

@@ -561,7 +561,6 @@ const ru: LANG_MESSAGE = {
   earthVisualStyle: 'Стиль глобуса',
   earthVisualStyle_space: 'Космос',
   earthVisualStyle_flat: 'Плоский',
-  earthOriginAPI: 'Сервис публичного IP',
   earthOriginMode: 'Начало',
   earthOriginMode_auto: 'Авто (исходящий IP)',
   earthOriginMode_manual: 'Вручную',

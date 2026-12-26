@@ -142,6 +142,7 @@
               v-model="manualOriginName"
               class="input input-sm w-full"
               type="text"
+              maxlength="64"
               :placeholder="t('earthManualOriginNamePlaceholder')"
             />
           </label>
@@ -188,15 +189,27 @@
         class="absolute bottom-2 left-2 flex flex-col items-start gap-0.5 text-[10px]"
         :class="earthVisualMode === 'flat' ? 'text-base-content/55' : 'text-white/65'"
       >
-        <a
-          class="hover:underline"
-          :class="earthVisualMode === 'flat' ? 'hover:text-base-content' : 'hover:text-white'"
-          href="https://lite.ip2location.com/ip2location-lite"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          IP2Location LITE DB11 · CC BY-SA 4.0
-        </a>
+        <span>
+          <a
+            class="hover:underline"
+            :class="earthVisualMode === 'flat' ? 'hover:text-base-content' : 'hover:text-white'"
+            href="https://lite.ip2location.com/ip2location-lite"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            IP2Location LITE DB11
+          </a>
+          ·
+          <a
+            class="hover:underline"
+            :class="earthVisualMode === 'flat' ? 'hover:text-base-content' : 'hover:text-white'"
+            href="https://creativecommons.org/licenses/by-sa/4.0/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            CC BY-SA 4.0
+          </a>
+        </span>
         <a
           class="hover:underline"
           :class="earthVisualMode === 'flat' ? 'hover:text-base-content' : 'hover:text-white'"

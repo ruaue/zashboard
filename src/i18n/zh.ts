@@ -547,7 +547,6 @@ const zh: LANG_MESSAGE = {
   earthVisualStyle: '地球样式',
   earthVisualStyle_space: '星空',
   earthVisualStyle_flat: '扁平',
-  earthOriginAPI: '公网 IP 服务',
   earthOriginMode: '起点',
   earthOriginMode_auto: '自动（出口 IP）',
   earthOriginMode_manual: '手动起点',

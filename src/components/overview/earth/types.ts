@@ -32,6 +32,7 @@ export const isValidEarthManualOrigin = (
   origin: EarthManualOrigin | null | undefined,
 ): origin is EarthManualOrigin & { latitude: number; longitude: number } =>
   origin != null &&
+  typeof origin.name === 'string' &&
   origin.latitude !== null &&
   origin.longitude !== null &&
   Number.isFinite(origin.latitude) &&
