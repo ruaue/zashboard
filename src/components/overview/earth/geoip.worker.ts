@@ -3,8 +3,8 @@
 import { Buffer } from 'buffer'
 import type { CityResponse, Reader as MMDBReader } from 'mmdb-lib'
 import {
-  DBIP_CITY_URL,
-  DBIP_STORED_BYTES,
+  IP2LOCATION_CITY_URLS,
+  IP2LOCATION_STORED_BYTES,
   type EarthLocation,
   type GeoDatabaseError,
   type GeoWorkerRequest,
@@ -19,7 +19,7 @@ if (!(globalThis as { Buffer?: unknown }).Buffer) {
 
 const DATABASE_NAME = 'zashboard-earth-geoip'
 const DATABASE_STORE = 'city-database'
-const DATABASE_KEY = 'dbip-city-lite'
+const DATABASE_KEY = 'ip2location-lite-db11-v1'
 const DATABASE_TTL = 30 * 24 * 60 * 60 * 1000
 const STORAGE_HEADROOM = 16 * 1024 * 1024
 
@@ -56,20 +56,15 @@ const readCachedDatabase = async (): Promise<CachedDatabase | undefined> => {
   const database = await openDatabase()
 
   return new Promise<CachedDatabase | undefined>((resolve, reject) => {
-    // Reading all records also finds caches written by older builds whose key
-    // included the package version. The next refresh migrates to DATABASE_KEY.
+    // Only the current database key counts. Older builds cached DB-IP under
+    // a different key; treating that blob as IP2Location would silently keep
+    // the old database forever.
     const request = database
       .transaction(DATABASE_STORE, 'readonly')
       .objectStore(DATABASE_STORE)
-      .getAll()
+      .get(DATABASE_KEY)
 
-    request.onsuccess = () => {
-      const cached = (request.result as CachedDatabase[]).sort(
-        (left, right) => (right.storedAt || 0) - (left.storedAt || 0),
-      )[0]
-
-      resolve(cached)
-    }
+    request.onsuccess = () => resolve(request.result as CachedDatabase | undefined)
     request.onerror = () => reject(request.error)
   }).finally(() => database.close())
 }
@@ -150,7 +145,7 @@ const ensureStorageSpace = async () => {
     if (estimate?.quota != null && estimate.usage != null) {
       const available = estimate.quota - estimate.usage
 
-      if (available < DBIP_STORED_BYTES + STORAGE_HEADROOM) {
+      if (available < IP2LOCATION_STORED_BYTES + STORAGE_HEADROOM) {
         throw new WorkerError('space')
       }
     }
@@ -191,56 +186,74 @@ const download = async (background = false) => {
   }
 
   try {
-    const response = await fetch(DBIP_CITY_URL, { signal: controller.signal })
+    let lastError: unknown
 
-    if (!response.ok || !response.body) {
-      throw new WorkerError('network')
-    }
+    for (const url of IP2LOCATION_CITY_URLS) {
+      try {
+        const response = await fetch(url, { signal: controller.signal })
 
-    const total = Number(response.headers.get('content-length')) || undefined
-    let received = 0
-    const progressStream = new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, streamController) {
-        received += chunk.byteLength
+        if (!response.ok || !response.body) {
+          throw new WorkerError('network')
+        }
+
+        const total = Number(response.headers.get('content-length')) || undefined
+        let received = 0
+
         if (!background) post({ type: 'status', status: 'downloading', received, total })
-        streamController.enqueue(chunk)
-      },
-    })
-    let decompressed: ReadableStream<Uint8Array>
 
-    try {
-      const decompressionStream = new DecompressionStream(
-        'gzip',
-      ) as unknown as ReadableWritablePair<Uint8Array, Uint8Array>
-      decompressed = response.body.pipeThrough(progressStream).pipeThrough(decompressionStream)
-    } catch {
-      throw new WorkerError('decompress')
+        const progressStream = new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, streamController) {
+            received += chunk.byteLength
+            if (!background) post({ type: 'status', status: 'downloading', received, total })
+            streamController.enqueue(chunk)
+          },
+        })
+        let decompressed: ReadableStream<Uint8Array>
+
+        try {
+          const decompressionStream = new DecompressionStream(
+            'gzip',
+          ) as unknown as ReadableWritablePair<Uint8Array, Uint8Array>
+          decompressed = response.body.pipeThrough(progressStream).pipeThrough(decompressionStream)
+        } catch {
+          throw new WorkerError('decompress')
+        }
+
+        let blob: Blob
+
+        try {
+          blob = await new Response(decompressed).blob()
+        } catch (error) {
+          if (controller.signal.aborted) throw error
+          throw new WorkerError('decompress')
+        }
+
+        if (controller.signal.aborted) return
+
+        const nextReader = await createReader(blob)
+
+        try {
+          await writeCachedDatabase({
+            blob,
+            storedAt: Date.now(),
+          })
+        } catch {
+          throw new WorkerError('storage')
+        }
+
+        reader = nextReader
+        post({ type: 'status', status: 'ready' })
+        return
+      } catch (error) {
+        if (controller.signal.aborted) throw error
+        lastError = error
+        // Try the next mirror. Storage failures are local, not mirror-specific,
+        // so there is no point retrying them against every CDN.
+        if (error instanceof WorkerError && error.code === 'storage') break
+      }
     }
 
-    let blob: Blob
-
-    try {
-      blob = await new Response(decompressed).blob()
-    } catch (error) {
-      if (controller.signal.aborted) throw error
-      throw new WorkerError('decompress')
-    }
-
-    if (controller.signal.aborted) return
-
-    const nextReader = await createReader(blob)
-
-    try {
-      await writeCachedDatabase({
-        blob,
-        storedAt: Date.now(),
-      })
-    } catch {
-      throw new WorkerError('storage')
-    }
-
-    reader = nextReader
-    post({ type: 'status', status: 'ready' })
+    throw lastError instanceof Error ? lastError : new WorkerError('network')
   } catch (error) {
     if (!background) {
       if (controller.signal.aborted) {

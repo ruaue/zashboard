@@ -1,7 +1,13 @@
 import { connectionAccessor } from '@/assembly/connections'
 import type { Connection } from '@/types'
 import * as ipaddr from 'ipaddr.js'
-import type { EarthHostTraffic, EarthLocation, EarthLocationHint, EarthRoute } from './types'
+import {
+  isValidEarthManualOrigin,
+  type EarthHostTraffic,
+  type EarthLocation,
+  type EarthManualOrigin,
+  type EarthRoute,
+} from './types'
 
 type LocatedCoordinates = { latitude: number; longitude: number }
 
@@ -79,11 +85,9 @@ const mergeTopHosts = (...groups: EarthHostTraffic[][]) =>
     .slice(0, 5)
 
 const hasValidCoordinates = (
-  location: Pick<EarthLocationHint, 'latitude' | 'longitude'> | EarthLocation | null,
-): location is (EarthLocationHint | EarthLocation) & LocatedCoordinates =>
-  location !== null &&
-  location.latitude !== null &&
-  location.longitude !== null &&
+  location: EarthLocation | null | undefined,
+): location is EarthLocation & LocatedCoordinates =>
+  location != null &&
   Number.isFinite(location.latitude) &&
   Number.isFinite(location.longitude) &&
   location.latitude >= -90 &&
@@ -92,30 +96,25 @@ const hasValidCoordinates = (
   location.longitude <= 180
 
 const resolveOrigin = (
-  ip: string,
+  ip: string | null,
   local: EarthLocation | null | undefined,
-  preferred?: EarthLocationHint | null,
+  manualOrigin?: EarthManualOrigin | null,
 ): EarthLocation | null => {
-  let latitude: number
-  let longitude: number
-
-  if (preferred && hasValidCoordinates(preferred)) {
-    latitude = preferred.latitude
-    longitude = preferred.longitude
-  } else if (local && hasValidCoordinates(local)) {
-    latitude = local.latitude
-    longitude = local.longitude
-  } else {
-    return null
+  // A manual origin is the user's explicit correction and always wins over
+  // the egress-IP lookup, including when no public IP could be detected.
+  if (isValidEarthManualOrigin(manualOrigin)) {
+    return {
+      ip: ip ?? 'manual',
+      latitude: manualOrigin.latitude,
+      longitude: manualOrigin.longitude,
+      city: manualOrigin.name.trim(),
+      country: '',
+    }
   }
 
-  return {
-    ip,
-    latitude,
-    longitude,
-    city: preferred?.city.trim() || local?.city || '',
-    country: local?.country || preferred?.country.trim() || '',
-  }
+  if (!ip || !local || !hasValidCoordinates(local)) return null
+
+  return { ...local, ip }
 }
 
 export const buildEarthRoutes = async (
@@ -123,19 +122,25 @@ export const buildEarthRoutes = async (
   originIP: string,
   locale: string,
   lookup: (ips: string[], locale: string) => Promise<Record<string, EarthLocation | null>>,
-  preferredOrigin?: EarthLocationHint | null,
+  manualOrigin?: EarthManualOrigin | null,
 ) => {
   const normalizedOrigin = normalizeIP(originIP)
 
-  if (!normalizedOrigin) return { routes: [] as EarthRoute[], origin: null }
+  if (!normalizedOrigin && !isValidEarthManualOrigin(manualOrigin)) {
+    return { routes: [] as EarthRoute[], origin: null }
+  }
 
   const candidates = extractCandidates(connections)
-  const ips = new Set<string>([normalizedOrigin])
+  const ips = new Set<string>(normalizedOrigin ? [normalizedOrigin] : [])
 
   for (const candidate of candidates) ips.add(candidate.destinationIP)
 
   const locations = await lookup([...ips], locale)
-  const origin = resolveOrigin(normalizedOrigin, locations[normalizedOrigin], preferredOrigin)
+  const origin = resolveOrigin(
+    normalizedOrigin,
+    normalizedOrigin ? locations[normalizedOrigin] : null,
+    manualOrigin,
+  )
 
   if (!origin) return { routes: [] as EarthRoute[], origin: null }
 

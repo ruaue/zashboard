@@ -95,20 +95,6 @@ const migrateIPAPISettings = () => {
   ) {
     localStorage.setItem(secondaryKey, globalAPI as string)
   }
-
-  const legacyEarthKey = 'config/earth-origin-source'
-  const earthKey = 'config/earth-ip-info-api'
-  const legacyEarthSource = localStorage.getItem(legacyEarthKey)
-
-  if (localStorage.getItem(earthKey) === null) {
-    if (legacyEarthSource === 'china') {
-      localStorage.setItem(earthKey, IP_INFO_API.IPIP)
-    } else if (legacyEarthSource === 'global') {
-      localStorage.setItem(earthKey, IP_INFO_API.IPSB)
-    }
-  }
-
-  localStorage.removeItem(legacyEarthKey)
 }
 
 migrateIPAPISettings()
@@ -295,7 +281,23 @@ if (missingCards.length > 0) {
   overviewCardOrder.value = nextOrder
 }
 
-export const earthIPInfoAPI = useStorage<IP_INFO_API>('config/earth-ip-info-api', IP_INFO_API.IPIP)
+export type EarthOriginMode = 'auto' | 'manual'
+
+export interface EarthManualOriginSetting {
+  name: string
+  latitude: number | null
+  longitude: number | null
+}
+
+export const earthOriginMode = useStorage<EarthOriginMode>('config/earth-origin-mode', 'auto')
+export const earthManualOrigin = useStorage<EarthManualOriginSetting>(
+  'config/earth-manual-origin',
+  {
+    name: '',
+    latitude: null,
+    longitude: null,
+  },
+)
 export const earthVisualMode = useStorage<'flat' | 'space'>('config/earth-visual-mode', 'flat')
 export const topologyApplyConnectionFilter = useStorage(
   'config/topology-apply-connection-filter',

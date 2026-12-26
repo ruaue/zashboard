@@ -1,8 +1,16 @@
-// The unversioned CDN URL follows the latest published DB-IP City Lite package;
-// the worker refreshes its browser cache by TTL.
-export const DBIP_CITY_URL = 'https://cdn.jsdelivr.net/npm/dbip-city-lite/dbip-city-lite.mmdb.gz'
-export const DBIP_COMPRESSED_BYTES = 61_700_000
-export const DBIP_STORED_BYTES = 130_200_000
+// IP2Location LITE DB11 is pinned to the version used for the accuracy A/B
+// test. Mirrors serve the same npm artifact; the worker tries them in order.
+const IP2LOCATION_PACKAGE = 'ip2location-lite-db11@1.0.1/ip2location-lite-db11.mmdb.gz'
+
+export const IP2LOCATION_CITY_URLS = [
+  `https://cdn.jsdelivr.net/npm/${IP2LOCATION_PACKAGE}`,
+  `https://fastly.jsdelivr.net/npm/${IP2LOCATION_PACKAGE}`,
+  `https://gcore.jsdelivr.net/npm/${IP2LOCATION_PACKAGE}`,
+  `https://testingcf.jsdelivr.net/npm/${IP2LOCATION_PACKAGE}`,
+  `https://unpkg.com/${IP2LOCATION_PACKAGE}`,
+] as const
+export const IP2LOCATION_COMPRESSED_BYTES = 44_503_128
+export const IP2LOCATION_STORED_BYTES = 91_996_012
 
 export type EarthEndpointRole = 'origin' | 'destination'
 
@@ -14,12 +22,24 @@ export interface EarthLocation {
   country: string
 }
 
-export interface EarthLocationHint {
+export interface EarthManualOrigin {
+  name: string
   latitude: number | null
   longitude: number | null
-  city: string
-  country: string
 }
+
+export const isValidEarthManualOrigin = (
+  origin: EarthManualOrigin | null | undefined,
+): origin is EarthManualOrigin & { latitude: number; longitude: number } =>
+  origin != null &&
+  origin.latitude !== null &&
+  origin.longitude !== null &&
+  Number.isFinite(origin.latitude) &&
+  Number.isFinite(origin.longitude) &&
+  origin.latitude >= -90 &&
+  origin.latitude <= 90 &&
+  origin.longitude >= -180 &&
+  origin.longitude <= 180
 
 export interface EarthHostTraffic {
   host: string

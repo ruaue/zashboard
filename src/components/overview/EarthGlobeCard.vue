@@ -83,18 +83,22 @@
 
       <div class="pointer-events-none absolute top-2 right-2 left-2 flex flex-wrap gap-1.5 text-xs">
         <SelectInput
-          v-model="earthIPInfoAPI"
+          v-model="earthOriginMode"
           class="select select-sm bg-base-100/75 pointer-events-auto h-8 min-h-8 w-auto rounded-lg border-0 shadow backdrop-blur-md"
-          :aria-label="t('earthOriginAPI')"
-          :options="apiOptions"
+          :aria-label="t('earthOriginMode')"
+          :options="originModeOptions"
+          @change="handleOriginModeChange"
         />
 
         <div
           class="bg-base-100/75 pointer-events-auto flex h-8 items-center gap-1.5 rounded-lg px-2 shadow backdrop-blur-md"
         >
-          <span class="text-base-content/60">{{ t('earthLocalIP') }}</span>
-          <span class="font-mono">{{ displayedOriginIP }}</span>
+          <span class="text-base-content/60">
+            {{ t(earthOriginMode === 'manual' ? 'earthManualOrigin' : 'earthLocalIP') }}
+          </span>
+          <span class="max-w-40 truncate font-mono">{{ displayedOriginIP }}</span>
           <button
+            v-if="earthOriginMode === 'auto'"
             class="btn btn-ghost btn-circle btn-xs"
             :aria-label="t('earthToggleIP')"
             @click="showOriginIP = !showOriginIP"
@@ -108,6 +112,15 @@
               class="h-3.5 w-3.5"
             />
           </button>
+          <button
+            v-else
+            class="btn btn-ghost btn-circle btn-xs"
+            :aria-label="t('earthManualOriginEdit')"
+            :aria-expanded="manualOriginPanelOpen"
+            @click="manualOriginPanelOpen = !manualOriginPanelOpen"
+          >
+            <PencilSquareIcon class="h-3.5 w-3.5" />
+          </button>
         </div>
 
         <button
@@ -118,6 +131,57 @@
         >
           <ArrowPathIcon class="h-4 w-4" />
         </button>
+
+        <div
+          v-if="earthOriginMode === 'manual' && manualOriginPanelOpen"
+          class="bg-base-100/85 pointer-events-auto grid w-full max-w-md grid-cols-2 gap-2 rounded-lg p-2 shadow backdrop-blur-md"
+        >
+          <label class="col-span-2 flex flex-col gap-1">
+            <span class="text-base-content/60">{{ t('earthManualOriginName') }}</span>
+            <input
+              v-model="manualOriginName"
+              class="input input-sm w-full"
+              type="text"
+              :placeholder="t('earthManualOriginNamePlaceholder')"
+            />
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="text-base-content/60">{{ t('earthManualOriginLatitude') }}</span>
+            <input
+              v-model.number="manualOriginLatitude"
+              class="input input-sm w-full"
+              type="number"
+              min="-90"
+              max="90"
+              step="any"
+              placeholder="31.2304"
+            />
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="text-base-content/60">{{ t('earthManualOriginLongitude') }}</span>
+            <input
+              v-model.number="manualOriginLongitude"
+              class="input input-sm w-full"
+              type="number"
+              min="-180"
+              max="180"
+              step="any"
+              placeholder="121.4737"
+            />
+          </label>
+          <p
+            v-if="!manualOriginValid"
+            class="text-error col-span-2"
+          >
+            {{ t('earthManualOriginInvalid') }}
+          </p>
+          <p
+            v-else
+            class="text-base-content/60 col-span-2"
+          >
+            {{ t('earthManualOriginHint') }}
+          </p>
+        </div>
       </div>
 
       <div
@@ -127,11 +191,11 @@
         <a
           class="hover:underline"
           :class="earthVisualMode === 'flat' ? 'hover:text-base-content' : 'hover:text-white'"
-          href="https://db-ip.com/db/lite.php"
+          href="https://lite.ip2location.com/ip2location-lite"
           target="_blank"
           rel="noopener noreferrer"
         >
-          DB-IP City Lite
+          IP2Location LITE DB11 · CC BY-SA 4.0
         </a>
         <a
           class="hover:underline"
@@ -176,7 +240,7 @@
         >
           <div class="font-semibold">{{ t('earthDatabaseConsentTitle') }}</div>
           <p class="text-base-content/70 mt-1.5 leading-5">
-            {{ t('earthDatabaseConsent', { download: '61.7 MB', stored: '130.2 MB' }) }}
+            {{ t('earthDatabaseConsent', { download: '44.5 MB', stored: '92 MB' }) }}
           </p>
           <p
             v-if="recoveredCorruptCache"
@@ -193,7 +257,7 @@
             </button>
             <a
               class="link text-xs"
-              href="https://db-ip.com/db/lite.php"
+              href="https://lite.ip2location.com/ip2location-lite"
               target="_blank"
               rel="noopener noreferrer"
             >
@@ -250,7 +314,7 @@
         class="pointer-events-none absolute inset-0 flex items-center justify-center p-4"
       >
         <div class="bg-base-100/85 rounded-xl px-4 py-3 text-sm shadow-xl backdrop-blur-md">
-          {{ t('earthOriginError') }}
+          {{ t(earthOriginMode === 'manual' ? 'earthManualOriginInvalid' : 'earthOriginError') }}
         </div>
       </div>
 
@@ -305,13 +369,18 @@
 
 <script setup lang="ts">
 import SelectInput from '@/components/common/SelectInput.vue'
-import { getPublicIPInfo, type IPInfo } from '@/api/geoip'
-import { getCachedPublicIPInfo } from '@/composables/overview'
-import { IP_INFO_API } from '@/constant'
+import { getPublicIP } from '@/api/publicIP'
 import { themeColorScheme } from '@/helper/theme'
 import { prettyBytesHelper } from '@/helper/utils'
 import { activeConnections } from '@/store/connections'
-import { earthIPInfoAPI, earthVisualMode, language, theme } from '@/store/settings'
+import {
+  earthManualOrigin,
+  earthOriginMode,
+  earthVisualMode,
+  language,
+  theme,
+  type EarthOriginMode,
+} from '@/store/settings'
 import {
   ArrowPathIcon,
   ArrowsPointingInIcon,
@@ -320,6 +389,7 @@ import {
   EyeSlashIcon,
   MapPinIcon,
   PauseIcon,
+  PencilSquareIcon,
   PlayIcon,
 } from '@heroicons/vue/24/outline'
 import { useMediaQuery } from '@vueuse/core'
@@ -329,10 +399,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { useI18n } from 'vue-i18n'
 import { buildEarthRoutes } from './earth/routes'
 import {
-  DBIP_COMPRESSED_BYTES,
+  IP2LOCATION_COMPRESSED_BYTES,
+  isValidEarthManualOrigin,
   type EarthEndpointInfo,
   type EarthLocation,
-  type EarthLocationHint,
   type GeoDatabaseError,
   type GeoDatabaseStatus,
   type GeoWorkerRequest,
@@ -341,7 +411,10 @@ import {
 import type { EarthRenderer } from './earth/earthRenderer'
 
 const { t } = useI18n()
-const apiOptions = Object.values(IP_INFO_API).map((value) => ({ value, label: value }))
+const originModeOptions = computed<Array<{ value: EarthOriginMode; label: string }>>(() => [
+  { value: 'auto', label: t('earthOriginMode_auto') },
+  { value: 'manual', label: t('earthOriginMode_manual') },
+])
 const canvasRef = ref<HTMLElement>()
 const renderer = shallowRef<EarthRenderer>()
 const rendererError = ref('')
@@ -349,11 +422,11 @@ const databaseStatus = ref<GeoDatabaseStatus>('checking')
 const databaseError = ref<GeoDatabaseError>()
 const recoveredCorruptCache = ref(false)
 const downloadedBytes = ref(0)
-const downloadTotalBytes = ref(DBIP_COMPRESSED_BYTES)
+const downloadTotalBytes = ref(IP2LOCATION_COMPRESSED_BYTES)
 const originIP = ref('')
-const originAPIInfo = ref<IPInfo | null>(null)
 const originStatus = ref<'loading' | 'ready' | 'error'>('loading')
 const showOriginIP = ref(false)
+const manualOriginPanelOpen = ref(false)
 const showCityLabels = ref(true)
 const rotationPaused = ref(false)
 const expanded = ref(false)
@@ -382,6 +455,26 @@ let initIdleHandle: number | null = null
 
 const isValidIP = (value: string) => Boolean(value && ipaddr.isValid(value))
 
+const manualOriginValid = computed(() => isValidEarthManualOrigin(earthManualOrigin.value))
+const manualOriginName = computed({
+  get: () => earthManualOrigin.value.name,
+  set: (name: string) => {
+    earthManualOrigin.value = { ...earthManualOrigin.value, name }
+  },
+})
+const manualCoordinate = (key: 'latitude' | 'longitude') =>
+  computed<number | null>({
+    get: () => earthManualOrigin.value[key],
+    set: (value) => {
+      earthManualOrigin.value = {
+        ...earthManualOrigin.value,
+        [key]: typeof value === 'number' && Number.isFinite(value) ? value : null,
+      }
+    },
+  })
+const manualOriginLatitude = manualCoordinate('latitude')
+const manualOriginLongitude = manualCoordinate('longitude')
+
 const maskIP = (value: string) => {
   if (!isValidIP(value)) return '—'
 
@@ -397,6 +490,13 @@ const maskIP = (value: string) => {
 }
 
 const displayedOriginIP = computed(() => {
+  if (earthOriginMode.value === 'manual') {
+    if (!manualOriginValid.value) return t('earthManualOriginUnset')
+    return (
+      earthManualOrigin.value.name.trim() ||
+      `${earthManualOrigin.value.latitude}, ${earthManualOrigin.value.longitude}`
+    )
+  }
   if (originStatus.value === 'loading') return t('getting')
   if (originStatus.value === 'error') return t('testFailed')
   return showOriginIP.value ? originIP.value : maskIP(originIP.value)
@@ -479,7 +579,10 @@ const refreshRoutes = async () => {
   do {
     refreshQueued = false
 
-    if (databaseStatus.value !== 'ready' || !isValidIP(originIP.value)) {
+    if (
+      databaseStatus.value !== 'ready' ||
+      (earthOriginMode.value === 'manual' ? !manualOriginValid.value : !isValidIP(originIP.value))
+    ) {
       routeCount.value = 0
       renderer.value?.setRoutes([])
       continue
@@ -489,23 +592,13 @@ const refreshRoutes = async () => {
     const snapshot = activeConnections.value
     const routeOriginIP = originIP.value
     const routeOriginRequestID = originRequestID
-    const preferredOrigin: EarthLocationHint | null =
-      earthIPInfoAPI.value !== IP_INFO_API.IPIP && originAPIInfo.value
-        ? {
-            latitude: originAPIInfo.value.latitude,
-            longitude: originAPIInfo.value.longitude,
-            city: originAPIInfo.value.city,
-            country: originAPIInfo.value.country,
-          }
-        : null
-
     try {
       const result = await buildEarthRoutes(
         snapshot,
         routeOriginIP,
         language.value,
         lookupLocations,
-        preferredOrigin,
+        earthOriginMode.value === 'manual' ? earthManualOrigin.value : null,
       )
 
       if (
@@ -544,39 +637,48 @@ const scheduleRouteRefresh = () => {
 
 const loadOrigin = async (force = false) => {
   const requestID = ++originRequestID
-  const api = earthIPInfoAPI.value
-  const cached = force ? null : getCachedPublicIPInfo(api)
 
-  if (cached && isValidIP(cached.ip)) {
-    originIP.value = cached.ip
-    originAPIInfo.value = cached
-    originStatus.value = 'ready'
+  if (earthOriginMode.value === 'manual') {
+    // Manual coordinates outrank egress-IP detection entirely; no public-IP
+    // service is contacted in this mode.
+    originStatus.value = manualOriginValid.value ? 'ready' : 'error'
+    if (!manualOriginValid.value) manualOriginPanelOpen.value = true
+    routeCount.value = 0
+    scheduleRouteRefresh()
+    return
+  }
+
+  if (!force && originStatus.value === 'ready' && isValidIP(originIP.value)) {
     scheduleRouteRefresh()
     return
   }
 
   originStatus.value = 'loading'
   originIP.value = ''
-  originAPIInfo.value = null
   routeCount.value = 0
   renderer.value?.setRoutes([])
 
   try {
-    const result = await getPublicIPInfo(api)
+    // Echo services only return the egress IP. Coordinates come from the
+    // local MMDB in buildEarthRoutes, same source as destinations.
+    const ip = await getPublicIP()
 
-    if (!isValidIP(result.ip)) throw new Error('Invalid origin IP')
-    if (requestID !== originRequestID || api !== earthIPInfoAPI.value) return
+    if (!isValidIP(ip)) throw new Error('Invalid origin IP')
+    if (requestID !== originRequestID || earthOriginMode.value !== 'auto') return
 
-    originIP.value = result.ip
-    originAPIInfo.value = result
+    originIP.value = ip
     originStatus.value = 'ready'
     scheduleRouteRefresh()
   } catch {
-    if (requestID !== originRequestID || api !== earthIPInfoAPI.value) return
+    if (requestID !== originRequestID || earthOriginMode.value !== 'auto') return
     originStatus.value = 'error'
     originIP.value = ''
-    originAPIInfo.value = null
   }
+}
+
+const handleOriginModeChange = (mode: EarthOriginMode) => {
+  if (mode === 'manual') manualOriginPanelOpen.value = true
+  void loadOrigin(true)
 }
 
 const downloadDatabase = () => {
@@ -633,7 +735,9 @@ const handleKeydown = (event: KeyboardEvent) => {
 }
 
 watch(activeConnections, scheduleRouteRefresh)
-watch(earthIPInfoAPI, () => void loadOrigin())
+watch(earthManualOrigin, () => {
+  if (earthOriginMode.value === 'manual') void loadOrigin()
+})
 watch(language, () => {
   locationCache.clear()
   scheduleRouteRefresh()
